@@ -318,7 +318,11 @@ export default function ExamPage() {
                       )}
                     </div>
                     <p className="mb-3 text-xs text-gray-500">
-                      {card.total_questions} questions · passing {card.passing_percent}% ·{" "}
+                      {card.total_questions} question{card.total_questions === 1 ? "" : "s"}{" "}
+                      {card.total_questions < card.question_count
+                        ? `drawn randomly from a bank of ${card.question_count} · `
+                        : "· "}
+                      passing {card.passing_percent}% ·{" "}
                       {card.timer_mode === "per_question" ? (
                         <span title="Each question has its own time limit; no going back">
                           timed per question

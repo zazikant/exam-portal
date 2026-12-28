@@ -92,10 +92,10 @@ export default function QuizzesTable({
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
               <th className="px-3 py-2">Quiz Name</th>
-              <th className="px-3 py-2">Total Number of Questions</th>
+              <th className="px-3 py-2">Questions in Bank</th>
+              <th className="px-3 py-2">Questions per Exam</th>
               <th className="px-3 py-2">Passing %</th>
               <th className="px-3 py-2">Timing</th>
-              <th className="px-3 py-2">Questions in Bank</th>
               <th className="px-3 py-2"></th>
             </tr>
           </thead>
@@ -130,14 +130,28 @@ export default function QuizzesTable({
                       )}
                     </td>
                     <td className="px-3 py-2">
-                      {q.total_questions}
+                      {q.question_count ?? 0}
+                      {missing > 0 && (
+                        <span
+                          className="ml-2 rounded bg-yellow-100 px-1.5 py-0.5 text-[11px] font-medium text-yellow-700"
+                          title={`Candidates currently get all ${q.question_count ?? 0} questions until the bank reaches ${q.total_questions}`}
+                        >
+                          short by {missing}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2">
+                      <span className="font-semibold text-gray-900">{q.total_questions}</span>
+                      <span className="ml-1.5 text-[11px] text-gray-400">
+                        of {q.question_count ?? 0}
+                      </span>
                       <span
                         className={`ml-2 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
                           q.select_random ? "bg-purple-100 text-purple-700" : "bg-gray-100 text-gray-600"
                         }`}
                         title={
                           q.select_random
-                            ? "A random subset is chosen per candidate"
+                            ? "A different random set of this size is drawn from the bank per candidate"
                             : "Everyone gets the first N questions in bank order"
                         }
                       >
@@ -155,14 +169,6 @@ export default function QuizzesTable({
                       >
                         {q.timer_mode === "per_question" ? "Per question · no going back" : "Total time"}
                       </span>
-                    </td>
-                    <td className="px-3 py-2">
-                      {q.question_count ?? 0}
-                      {missing > 0 && (
-                        <span className="ml-2 rounded bg-yellow-100 px-1.5 py-0.5 text-[11px] font-medium text-yellow-700">
-                          needs {missing} more
-                        </span>
-                      )}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-right">
                       <button

@@ -84,6 +84,40 @@ export default function ResultsTable({
     downloadCsv("candidates.csv", [header, ...lines]);
   }
 
+  /** Download one candidate's full attempt history (all quizzes + marks). */
+  function exportCandidateCsv(email: string) {
+    const history = rows.filter(
+      (r) => r.email.toLowerCase() === email.toLowerCase() && r.submitted_at
+    );
+    // Prefer the name from their most recent record.
+    const name = history[0]?.candidate_name ?? email;
+    const header = [
+      "Quiz Name Attended",
+      "Marks Obtained",
+      "Total Marks",
+      "Score %",
+      "Passing Threshold",
+      "Result",
+      "Submitted At",
+    ];
+    const lines = history.map((r) => [
+      r.quiz_name,
+      r.marks_obtained,
+      r.total_marks,
+      r.total_marks > 0 ? Math.round((r.marks_obtained / r.total_marks) * 100) : 0,
+      r.passing_marks,
+      r.passed ? "PASSED" : "FAILED",
+      r.submitted_at ? new Date(r.submitted_at).toLocaleString() : "",
+    ]);
+    downloadCsv(`results-${email}.csv`, [
+      ["Candidate Name", name],
+      ["Email", email],
+      [],
+      header,
+      ...lines,
+    ]);
+  }
+
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -164,7 +198,14 @@ export default function ResultsTable({
                   <td className="px-3 py-2 text-xs text-gray-500">
                     {r.submitted_at ? new Date(r.submitted_at).toLocaleString() : "—"}
                   </td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="whitespace-nowrap px-3 py-2 text-right">
+                    <button
+                      onClick={() => exportCandidateCsv(r.email)}
+                      className="mr-3 text-xs font-medium text-green-700 hover:underline"
+                      title={`Download all attempted quizzes and marks for ${r.email}`}
+                    >
+                      ⬇ Results
+                    </button>
                     <button
                       onClick={() => handleDelete(r)}
                       className="text-xs font-medium text-red-600 hover:underline"

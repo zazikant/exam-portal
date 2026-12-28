@@ -17,7 +17,7 @@ deployment from this GitHub repo.
 
 | Table | Purpose |
 | --- | --- |
-| `quizzes` | Quiz Name, Total Number of Questions, **Select Random Questions**, **Passing Percentage**, **Timing Mode**, **★ Default flag** |
+| `quizzes` | Quiz Name, **Questions per Exam** (how many to take from the bank), **Questions in Bank** (the pool), **Select Random Questions**, **Passing Percentage**, **Timing Mode**, **★ Default flag** |
 | `questions` | Question, option_1…option_8 (up to 8 options), correct_option, Difficulty (Easy/Medium/Hard), Total Marks |
 | `question_quizzes` | Many-to-many — **the same question can live in multiple quizzes** |
 | `assignments` | Admin-assigned quizzes per candidate email (drives the candidate portal — no quiz dropdown) |
@@ -27,11 +27,14 @@ deployment from this GitHub repo.
 ### Question sharing + random selection
 
 - In the Question Bank, each question is linked to **one or more quizzes via
-  checkboxes** — the same question can appear in multiple quizzes.
-- Each quiz has a **"Select Random Questions"** checkbox (next to Total Number
-  of Questions):
-  - **Checked (default)** — the exam serves `total_questions` questions chosen
-    **randomly from the bank**, freshly shuffled **per candidate/email**.
+  checkboxes** — the same question can appear in multiple quizzes. A quiz's
+  linked questions form its **bank** (the pool).
+- Each quiz defines **"Questions per Exam"** — how many questions to take from
+  the bank for each candidate (e.g. bank = 40 questions, take 20). The Quizzes
+  tab shows both numbers ("20 of 40") and warns when the bank is short.
+- The **"Select Random Questions"** checkbox controls how the set is drawn:
+  - **Checked (default)** — each candidate gets a **different random set** of
+    that size, freshly shuffled per attempt/email.
   - **Unchecked** — everyone gets the first N questions in bank order
     (deterministic set).
 
@@ -90,7 +93,9 @@ and snapshotted onto the attempt, so results stay stable even if the quiz is edi
   - *Quiz Assignments*: assign quizzes (multiple allowed) to a candidate email;
     table with search, pending/completed status and unassign.
   - *Candidate Records*: spreadsheet table (Name, Email, Phone, Quiz, Marks,
-    Result, Date), free-text search, delete, **CSV download**.
+    Result, Date), free-text search, delete, full **CSV download**, and a
+    per-candidate **⬇ Results** button that downloads that candidate's entire
+    attempted-quiz history with marks.
 - **Quizzes** — add/edit/delete quizzes (name, total questions, **Select Random
   Questions** toggle, passing %, timing mode), search bar, a "🎲 random / → fixed"
   badge, and a "needs N more questions" badge when the bank is short.

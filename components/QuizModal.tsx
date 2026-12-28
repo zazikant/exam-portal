@@ -74,7 +74,7 @@ export default function QuizModal({
             <div>
               <label className="block">
                 <span className="mb-1 block text-xs font-medium text-gray-600">
-                  Total Number of Questions
+                  Questions per Exam (taken from the bank)
                 </span>
                 <input
                   className={inputCls}
@@ -83,6 +83,22 @@ export default function QuizModal({
                   value={totalQuestions}
                   onChange={(e) => setTotalQuestions(e.target.value)}
                 />
+                <span className="mt-1 block text-[11px] text-gray-400">
+                  How many questions to take from this quiz&apos;s question bank for each
+                  candidate.
+                  {initial
+                    ? ` Bank currently has ${initial.question_count ?? 0} question${
+                        (initial.question_count ?? 0) === 1 ? "" : "s"
+                      }.`
+                    : " Add questions in the Question Bank tab after saving."}
+                </span>
+                {initial &&
+                  Number(totalQuestions) > (initial.question_count ?? 0) && (
+                    <span className="mt-1 block text-[11px] font-medium text-amber-600">
+                      The bank has only {initial.question_count ?? 0} questions — candidates
+                      will get all of them until you add more.
+                    </span>
+                  )}
               </label>
               <label className="mt-2 flex cursor-pointer items-start gap-2 rounded border border-gray-200 px-2.5 py-2">
                 <input
@@ -93,8 +109,8 @@ export default function QuizModal({
                 />
                 <span className="text-xs text-gray-600">
                   <strong className="block text-gray-900">Select Random Questions</strong>
-                  Pick the questions randomly per candidate — each email gets a different
-                  set. Unchecked: everyone gets the first N questions in bank order.
+                  Each candidate gets a <strong>different random set</strong> drawn from the
+                  bank. Unchecked: everyone gets the first N questions in bank order.
                 </span>
               </label>
             </div>
