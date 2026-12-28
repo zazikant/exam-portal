@@ -24,6 +24,17 @@ export default function QuestionsTable({
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [modal, setModal] = useState<"add" | "upload" | { edit: Question } | null>(null);
+  // Multi-select for bulk delete.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  function toggleSelected(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -56,6 +67,30 @@ export default function QuestionsTable({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: q.id }),
     });
+    onChanged();
+  }
+
+  async function handleDeleteSelected() {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    if (
+      !confirm(
+        `Delete ${ids.length} selected question${ids.length === 1 ? "" : "s"}?\n\n` +
+          "Each question is removed from every quiz it belongs to. Candidate result records are kept."
+      )
+    )
+      return;
+    const res = await fetch("/api/questions", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      alert(json?.error || `Delete failed (HTTP ${res.status})`);
+      return;
+    }
+    setSelected(new Set());
     onChanged();
   }
 
@@ -101,8 +136,29 @@ export default function QuestionsTable({
         />
         <span className="text-xs text-gray-500">
           {filtered.length} question{filtered.length === 1 ? "" : "s"}
+          {selected.size > 0 && (
+            <span className="ml-1 font-semibold text-blue-600">
+              · {selected.size} selected
+            </span>
+          )}
         </span>
         <div className="ml-auto flex gap-2">
+          {selected.size > 0 && (
+            <>
+              <button
+                onClick={() => setSelected(new Set())}
+                className="rounded border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+              >
+                Clear selection
+              </button>
+              <button
+                onClick={handleDeleteSelected}
+                className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+              >
+                🗑 Delete Selected ({selected.size})
+              </button>
+            </>
+          )}
           <button
             onClick={() => setModal("upload")}
             className="rounded bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700"
@@ -124,6 +180,18 @@ export default function QuestionsTable({
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
+              <th className="w-10 px-3 py-2">
+                <input
+                  type="checkbox"
+                  aria-label="Select all questions"
+                  checked={
+                    filtered.length > 0 && filtered.every((q) => selected.has(q.id))
+                  }
+                  onChange={(e) =>
+                    setSelected(e.target.checked ? new Set(filtered.map((q) => q.id)) : new Set())
+                  }
+                />
+              </th>
               <th className="px-3 py-2">Quizzes</th>
               <th className="px-3 py-2">Question</th>
               <th className="px-3 py-2">Options</th>
@@ -135,14 +203,14 @@ export default function QuestionsTable({
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={6} className="px-3 py-8 text-center text-sm text-gray-400">
+                <td colSpan={7} className="px-3 py-8 text-center text-sm text-gray-400">
                   Loading…
                 </td>
               </tr>
             )}
             {!loading && filtered.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-3 py-8 text-center text-sm text-gray-400">
+                <td colSpan={7} className="px-3 py-8 text-center text-sm text-gray-400">
                   {query
                     ? "No questions match your search."
                     : "No questions yet. Add one manually or upload a CSV."}
@@ -155,9 +223,19 @@ export default function QuestionsTable({
                 return (
                   <Fragment key={q.id}>
                     <tr
-                      className="cursor-pointer border-b border-gray-100 text-gray-700 hover:bg-gray-50"
+                      className={`border-b border-gray-100 text-gray-700 hover:bg-gray-50 ${
+                        selected.has(q.id) ? "bg-blue-50/60" : "cursor-pointer"
+                      }`}
                       onClick={() => setExpandedId(expandedId === q.id ? null : q.id)}
                     >
+                      <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select question: ${q.question_text.slice(0, 40)}`}
+                          checked={selected.has(q.id)}
+                          onChange={() => toggleSelected(q.id)}
+                        />
+                      </td>
                       <td className="px-3 py-2 text-xs text-gray-500">
                         {(q.quiz_names ?? []).join(", ") || "—"}
                       </td>
@@ -195,7 +273,7 @@ export default function QuestionsTable({
                     </tr>
                     {expandedId === q.id && (
                       <tr className="border-b border-gray-100 bg-gray-50/60">
-                        <td colSpan={6} className="px-3 py-3">
+                        <td colSpan={7} className="px-3 py-3">
                           <ul className="space-y-1 text-xs">
                             {options.map((o, i) => (
                               <li
