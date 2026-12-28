@@ -84,8 +84,9 @@ export default function AdminDashboard() {
           <section>
             <h2 className="mb-2 text-sm font-semibold text-gray-700">Candidates</h2>
             <p className="mb-3 text-xs text-gray-500">
-              Add candidates (name, email, phone) and edit their details. Candidates are also
-              created automatically the first time they take an exam.
+              Add candidates (name, email, phone) and edit their details. Candidates can also
+              register themselves on the exam portal&apos;s Register page — re-registering with
+              the same email updates their details.
             </p>
             <CandidatesTable
               refreshToken={dataVersion}

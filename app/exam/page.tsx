@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   ExamCard,
   ExamStartResponse,
@@ -10,17 +11,32 @@ import {
   TimerMode,
 } from "@/lib/types";
 
-type Step = "register" | "quizzes" | "exam" | "result";
+type Step = "login" | "quizzes" | "exam" | "result";
 
 export default function ExamPage() {
-  const [step, setStep] = useState<Step>("register");
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen flex-1 items-center justify-center bg-white text-sm text-gray-400">
+          Loading…
+        </div>
+      }
+    >
+      <ExamApp />
+    </Suspense>
+  );
+}
 
-  // Registration form
-  const [name, setName] = useState("");
+/** Reads ?email= (prefilled after registration). */
+function ExamApp() {
+  const params = useSearchParams();
+  const [step, setStep] = useState<Step>("login");
+
+  // Login (email only) — the candidate must be registered first.
   const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [formError, setFormError] = useState("");
-  const [starting, setStarting] = useState(false);
+  const [name, setName] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loggingIn, setLoggingIn] = useState(false);
 
   // "My exams" cards
   const [cards, setCards] = useState<ExamCard[]>([]);
@@ -54,6 +70,15 @@ export default function ExamPage() {
   useEffect(() => {
     attemptIdRef.current = attemptId;
   }, [attemptId]);
+
+  // Prefill email from ?email= (e.g. redirected from /register).
+  useEffect(() => {
+    const prefill = params.get("email");
+    queueMicrotask(() => {
+      setEmail(prefill ?? "");
+      setLoginError("");
+    });
+  }, [params]);
 
   const submitExam = useCallback(async () => {
     if (submittedRef.current) return;
@@ -90,6 +115,19 @@ export default function ExamPage() {
     }
   }, [current, questions.length, submitExam]);
 
+  /** Save and Next — the selected answer is stored, then move ahead. */
+  async function saveAndNext() {
+    const qid = questions[current]?.id;
+    // Gentle nudge if the candidate tries to skip an unanswered question.
+    if (qid && !answers[qid]) {
+      const proceed = window.confirm(
+        "You have not selected an answer for this question. Move to the next one anyway?"
+      );
+      if (!proceed) return;
+    }
+    advance();
+  }
+
   // Per-question mode: arm a fresh countdown whenever the current question changes
   // (covers the first question too, when the exam starts).
   useEffect(() => {
@@ -123,49 +161,57 @@ export default function ExamPage() {
     return () => clearInterval(interval);
   }, [step, timerMode, current, submitExam, advance]);
 
-  /** Registration → load the candidate's quiz cards. */
-  async function viewExams() {
-    setFormError("");
-    if (!name.trim()) return setFormError("Please enter your name");
-    if (!email.trim()) return setFormError("Please enter your email");
+  async function loadCards(mail: string): Promise<ExamCard[]> {
+    const res = await fetch(`/api/exam/available?email=${encodeURIComponent(mail)}`);
+    const json = await res.json();
+    if (!res.ok) throw new Error(json?.error || `Could not load your exams (${res.status})`);
+    return Array.isArray(json.cards) ? json.cards : [];
+  }
 
-    setCardsLoading(true);
+  /** Email-only login — the candidate record (name/phone) comes from registration. */
+  async function login() {
+    setLoginError("");
+    const mail = email.trim();
+    if (!mail) return setLoginError("Please enter your email");
+
+    setLoggingIn(true);
     try {
-      const res = await fetch(`/api/exam/available?email=${encodeURIComponent(email)}`);
+      const res = await fetch("/api/exam/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: mail }),
+      });
       const json = await res.json();
       if (!res.ok) {
-        setFormError(json?.error || `Could not load your exams (HTTP ${res.status})`);
+        setLoginError(json?.error || `Login failed (HTTP ${res.status})`);
         return;
       }
-      setCards(Array.isArray(json.cards) ? json.cards : []);
+      setName(json.candidate.name ?? "");
+      setCardsLoading(true);
+      setCards(await loadCards(mail));
       setStep("quizzes");
-    } catch {
-      setFormError("Network error — please try again");
+    } catch (e) {
+      setLoginError(e instanceof Error ? e.message : "Network error — please try again");
     } finally {
+      setLoggingIn(false);
       setCardsLoading(false);
     }
   }
 
   /** Start the exam for a chosen quiz card. */
   async function startCard(card: ExamCard) {
-    setFormError("");
     if (card.status === "completed") return;
     if (card.question_count === 0) {
       alert("This quiz has no questions yet. Please contact the administrator.");
       return;
     }
 
-    setStarting(true);
+    setSubmitting(true);
     try {
       const res = await fetch("/api/exam/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          candidate_name: name,
-          email,
-          phone,
-          quiz_id: card.quiz_id,
-        }),
+        body: JSON.stringify({ email, quiz_id: card.quiz_id }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -187,7 +233,7 @@ export default function ExamPage() {
     } catch {
       alert("Network error — please try again");
     } finally {
-      setStarting(false);
+      setSubmitting(false);
     }
   }
 
@@ -196,25 +242,22 @@ export default function ExamPage() {
     setResult(null);
     setCardsLoading(true);
     try {
-      const res = await fetch(`/api/exam/available?email=${encodeURIComponent(email)}`);
-      const json = await res.json();
-      setCards(Array.isArray(json.cards) ? json.cards : []);
-      setStep("quizzes");
+      setCards(await loadCards(email));
     } catch {
-      setStep("quizzes");
+      /* keep the previous cards */
     } finally {
       setCardsLoading(false);
+      setStep("quizzes");
     }
   }
 
-  /** Log out — clear the candidate's session and return to the registration form. */
+  /** Log out — clear the candidate's details and return to the login form. */
   function logout() {
-    setName("");
     setEmail("");
-    setPhone("");
+    setName("");
     setCards([]);
     setResult(null);
-    setStep("register");
+    setStep("login");
   }
 
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
@@ -229,49 +272,49 @@ export default function ExamPage() {
     "w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm text-black outline-none focus:border-blue-500";
 
   return (
-    <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8">
-      <header className="mb-6 flex items-center justify-between">
-        <h1 className="text-xl font-bold text-gray-900">Online Examination</h1>
-        <Link href="/" className="text-sm text-gray-500 hover:underline">
-          Admin Backend
+    <main className="mx-auto w-full max-w-3xl flex-1 px-3 py-5 sm:px-4 sm:py-8">
+      <header className="mb-4 flex items-center justify-between sm:mb-6">
+        <h1 className="text-lg font-bold text-gray-900 sm:text-xl">Online Examination</h1>
+        <Link href="/" className="text-xs text-gray-500 hover:underline sm:text-sm">
+          Admin
         </Link>
       </header>
 
-      {step === "register" && (
-        <div className="mx-auto max-w-md rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-          <h2 className="mb-1 text-base font-semibold text-gray-800">Candidate Details</h2>
+      {step === "login" && (
+        <div className="mx-auto max-w-md rounded-lg border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
+          <h2 className="mb-1 text-base font-semibold text-gray-800">Candidate Login</h2>
           <p className="mb-4 text-xs text-gray-500">
-            Enter your details to see the quizzes assigned to your email. Questions are
-            randomized on every attempt.
+            Log in with the email you registered with to see the quizzes assigned to you.
+            Questions are randomized on every attempt.
           </p>
           <div className="space-y-3">
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Full Name</span>
-              <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} />
-            </label>
-            <label className="block">
               <span className="mb-1 block text-xs font-medium text-gray-600">
-                Email (the one your exams were assigned to)
+                Email (the one you registered with)
               </span>
               <input
                 className={inputCls}
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && login()}
+                autoFocus
               />
             </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Phone Number</span>
-              <input className={inputCls} value={phone} onChange={(e) => setPhone(e.target.value)} />
-            </label>
-            {formError && <p className="text-xs text-red-600">{formError}</p>}
+            {loginError && <p className="text-xs text-red-600">{loginError}</p>}
             <button
-              onClick={viewExams}
-              disabled={cardsLoading}
+              onClick={login}
+              disabled={loggingIn}
               className="w-full rounded bg-blue-600 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
             >
-              {cardsLoading ? "Loading your exams…" : "View My Exams →"}
+              {loggingIn ? "Signing in…" : "Sign In →"}
             </button>
+            <p className="pt-1 text-center text-xs text-gray-500">
+              New candidate?{" "}
+              <Link href="/register" className="font-medium text-blue-600 hover:underline">
+                Register here
+              </Link>
+            </p>
           </div>
         </div>
       )}
@@ -280,7 +323,9 @@ export default function ExamPage() {
         <div>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-gray-900">Hi {name.split(" ")[0]} 👋</h2>
+              <h2 className="text-base font-semibold text-gray-900">
+                Hi {name.split(" ")[0] || email} 👋
+              </h2>
               <p className="text-xs text-gray-500">
                 Your assigned quizzes — start whichever is pending.
               </p>
@@ -313,13 +358,13 @@ export default function ExamPage() {
                 return (
                   <div
                     key={card.quiz_id}
-                    className={`flex flex-col rounded-lg border bg-white p-5 shadow-sm ${
-                      completed ? "border-gray-200 opacity-75" : "border-gray-200"
+                    className={`flex flex-col rounded-lg border border-gray-200 bg-white p-5 shadow-sm ${
+                      completed ? "opacity-75" : ""
                     }`}
                   >
-                    <div className="mb-1 flex items-start justify-between gap-2">
-                      <h3 className="text-sm font-semibold text-gray-900">{card.quiz_name}</h3>
-                    </div>
+                    <h3 className="mb-1 text-sm font-semibold text-gray-900">
+                      {card.quiz_name}
+                    </h3>
                     <p className="mb-3 text-xs text-gray-500">
                       {card.total_questions} question{card.total_questions === 1 ? "" : "s"}{" "}
                       {card.total_questions < card.question_count
@@ -351,7 +396,7 @@ export default function ExamPage() {
                     ) : (
                       <button
                         onClick={() => startCard(card)}
-                        disabled={starting || notReady}
+                        disabled={submitting || notReady}
                         title={notReady ? "This quiz has no questions yet" : undefined}
                         className="mt-auto rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                       >
@@ -367,12 +412,11 @@ export default function ExamPage() {
 
       {step === "exam" && questions.length > 0 && (
         <div>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-4 py-3">
-            <div>
-              <p className="text-sm font-semibold text-gray-900">{quizName}</p>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2.5 sm:px-4 sm:py-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-gray-900">{quizName}</p>
               <p className="text-xs text-gray-500">
                 Question {current + 1} of {questions.length} · {answeredCount} answered
-                {noGoingBack ? " · you cannot go back" : ""}
               </p>
             </div>
             <div
@@ -380,41 +424,26 @@ export default function ExamPage() {
                 secondsLeft < 60 ? "bg-red-100 text-red-700" : "bg-gray-100 text-gray-700"
               }`}
             >
-              {noGoingBack ? "⏱ question " : "⏱ "}
+              {noGoingBack ? "⏱ " : "⏱ "}
               {mm}:{ss}
             </div>
           </div>
 
-          {/* progress dots — clickable in total mode, read-only in per-question mode */}
-          <div className="mb-4 flex flex-wrap gap-1.5">
-            {questions.map((q, i) => (
-              <button
-                key={q.id}
-                onClick={() => {
-                  if (!noGoingBack) setCurrent(i);
-                }}
-                disabled={noGoingBack}
-                className={`h-7 w-7 rounded text-xs font-semibold ${
-                  i === current
-                    ? "bg-blue-600 text-white"
-                    : answers[q.id]
-                      ? "bg-green-100 text-green-700"
-                      : "bg-gray-100 text-gray-500"
-                } ${noGoingBack ? "cursor-default" : "hover:bg-gray-200"}`}
-                title={noGoingBack ? "Locked — this quiz does not allow going back" : undefined}
-              >
-                {i + 1}
-              </button>
-            ))}
+          {/* progress bar — one question at a time, no clickable palette */}
+          <div className="mb-4 h-1.5 w-full overflow-hidden rounded-full bg-gray-200">
+            <div
+              className="h-full rounded-full bg-blue-600 transition-all"
+              style={{ width: `${((current + 1) / questions.length) * 100}%` }}
+            />
           </div>
 
-          <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-            <p className="mb-1 text-xs font-medium uppercase tracking-wide text-gray-400">
+          <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
+            <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-gray-400 sm:text-xs">
               Question {current + 1} · {questions[current].marks} mark
               {questions[current].marks === 1 ? "" : "s"}
               {noGoingBack && ` · ${fmtSecs(questions[current].duration_seconds)} limit`}
             </p>
-            <p className="mb-4 text-base font-medium text-gray-900">
+            <p className="mb-4 text-base font-medium leading-snug text-gray-900">
               {questions[current].question_text}
             </p>
             <div className="space-y-2">
@@ -429,14 +458,14 @@ export default function ExamPage() {
                 >
                   <input
                     type="radio"
-                    className="mt-0.5"
+                    className="mt-0.5 shrink-0"
                     name={`q-${questions[current].id}`}
                     checked={answers[questions[current].id] === i + 1}
                     onChange={() =>
                       setAnswers((prev) => ({ ...prev, [questions[current].id]: i + 1 }))
                     }
                   />
-                  <span>
+                  <span className="leading-snug">
                     <strong className="mr-1.5">{OPTION_LETTERS[i]}.</strong>
                     {opt}
                   </span>
@@ -445,26 +474,30 @@ export default function ExamPage() {
             </div>
           </div>
 
-          <div className="mt-4 flex items-center justify-between">
+          {noGoingBack && (
+            <p className="mt-3 text-center text-[11px] italic text-gray-400 sm:text-xs">
+              This quiz is timed per question — once you move ahead, you cannot return.
+            </p>
+          )}
+
+          <div className="sticky bottom-0 mt-4 flex flex-col gap-2 bg-gradient-to-t from-gray-50 via-gray-50 pt-3 pb-2 sm:flex-row sm:items-center sm:justify-between">
             {!noGoingBack ? (
               <button
                 onClick={() => setCurrent((c) => Math.max(0, c - 1))}
                 disabled={current === 0}
-                className="rounded border border-gray-300 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40"
+                className="flex items-center justify-center gap-1.5 rounded border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40"
               >
-                ← Previous
+                <span aria-hidden>←</span> Back
               </button>
             ) : (
-              <span className="text-xs italic text-gray-400">
-                This quiz is timed per question — once you move ahead, you cannot return.
-              </span>
+              <span />
             )}
             {current < questions.length - 1 ? (
               <button
-                onClick={() => setCurrent((c) => Math.min(questions.length - 1, c + 1))}
-                className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+                onClick={() => void saveAndNext()}
+                className="flex items-center justify-center gap-1.5 rounded bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
               >
-                Next →
+                Save and Next <span aria-hidden>→</span>
               </button>
             ) : (
               <button
@@ -479,9 +512,9 @@ export default function ExamPage() {
                   void submitExam();
                 }}
                 disabled={submitting}
-                className="rounded bg-green-600 px-5 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50"
+                className="flex items-center justify-center gap-1.5 rounded bg-green-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50"
               >
-                {submitting ? "Submitting…" : "Submit Exam"}
+                {submitting ? "Submitting…" : "Save and Submit ✓"}
               </button>
             )}
           </div>
@@ -489,7 +522,7 @@ export default function ExamPage() {
       )}
 
       {step === "result" && result && (
-        <div className="mx-auto max-w-md rounded-lg border border-gray-200 bg-white p-8 text-center shadow-sm">
+        <div className="mx-auto max-w-md rounded-lg border border-gray-200 bg-white p-5 text-center shadow-sm sm:p-8">
           <p className="text-sm text-gray-500">{result.quiz_name}</p>
           <p className="mt-1 text-lg font-semibold text-gray-900">{result.candidate_name}</p>
 

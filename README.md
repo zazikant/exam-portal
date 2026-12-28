@@ -58,20 +58,23 @@ The admin sets **seconds per question** for Easy / Medium / Hard in the
 its difficulty — used for the per-question countdown (per-question mode) and
 summed for the whole-exam timer (total mode).
 
-### Candidate flow (quiz cards, no dropdown, no default quiz)
+### Candidate flow (register + email login, no dropdown, no default quiz)
 
-1. The admin adds candidates (name, email, phone) in the **Candidates** tab and assigns
-   one or more quizzes to a candidate email (**multiple quizzes per email allowed**).
+1. Candidates **register** themselves on `/register` (name, email, phone) —
+   re-registering with the same email **updates** the record (latest values win;
+   a blank phone keeps the existing one). The admin can also add/edit candidates
+   in the **Candidates** tab.
+2. Quizzes are **assigned to an email** by the admin (multiple per email allowed).
    There is **no default quiz** — candidates only see what is explicitly assigned.
-2. The candidate opens `/exam`, enters name / email / phone — **no quiz dropdown** —
-   and is shown **quiz cards** ("View My Exams"): their assignments (in assignment
-   order). Pending cards have a **Start Exam** button; completed cards show marks and
-   a PASSED/FAILED badge. Quizzes with no questions show "Not ready yet".
-3. The chosen `quiz_id` is **validated server-side** — a candidate can only start a
-   quiz that is a pending assignment for their email (403 otherwise).
-4. After submitting, the result screen links back to the (refreshed) exam list, and a
-   **Log out** button clears the candidate's details and returns to the form.
-   Candidates with no assignment see a clear "contact the administrator" message.
+3. On `/exam` candidates **log in with just their email** (must be registered)
+   and see their **quiz cards**: pending assignments (in assignment order) with a
+   **Start Exam** button; completed cards show marks and a PASSED/FAILED badge.
+   Quizzes with no questions show "Not ready yet". A **Log out** button returns
+   to the login form.
+4. The exam shows **one question at a time** (mobile-friendly): a progress bar,
+   a **← Back** button (total-time mode only — per-question mode has no going
+   back) and a **Save and Next** button (**Save and Submit ✓** on the last
+   question). The chosen `quiz_id` is validated server-side (403 otherwise).
 
 ### Passing percentage
 
@@ -129,6 +132,8 @@ and snapshotted onto the attempt, so results stay stable even if the quiz is edi
 | `/api/assignments` | GET/POST/DELETE | Assign quizzes to candidate emails |
 | `/api/settings` | GET/PUT | Global Easy / Medium / Hard seconds |
 | `/api/results` | GET/DELETE | Candidate attempt records |
+| `/api/exam/register` | POST | Public self-registration (upsert by email — latest values win) |
+| `/api/exam/login` | POST | Public candidate login by email |
 | `/api/exam/available` | GET | The candidate's quiz cards (their assignments, with status) |
 | `/api/exam/start` | POST | Exam generation (quiz availability validated) |
 | `/api/exam/submit` | POST | Server-side scoring + result storage |

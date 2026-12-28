@@ -3,7 +3,10 @@ import { supabase } from "@/lib/supabase";
 
 /**
  * POST /api/exam/start
- * Body: { candidate_name, email, phone, quiz_id? }
+ * Body: { email, quiz_id? }
+ *
+ * The candidate is identified by their REGISTERED email — name and phone are
+ * pulled from the candidates table (kept current by /register and the admin).
  *
  * The candidate picks a quiz from their "my exams" cards (their pending
  * assignments), and the chosen quiz_id is validated server-side: it must be a
@@ -18,19 +21,28 @@ import { supabase } from "@/lib/supabase";
  */
 export async function POST(req: NextRequest) {
   const body = (await req.json()) as {
-    candidate_name?: string;
     email?: string;
-    phone?: string;
     quiz_id?: string;
   };
 
-  const candidate_name = String(body.candidate_name ?? "").trim();
   const email = String(body.email ?? "").trim().toLowerCase();
-  const phone = String(body.phone ?? "").trim();
-
-  if (!candidate_name) return Response.json({ error: "Candidate Name is required" }, { status: 400 });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return Response.json({ error: "A valid Email is required" }, { status: 400 });
+
+  // Must be a registered candidate — name/phone come from the record.
+  const { data: candidateRec, error: candErr } = await supabase
+    .from("candidates")
+    .select("name, phone")
+    .eq("email", email)
+    .maybeSingle();
+  if (candErr) return Response.json({ error: candErr.message }, { status: 500 });
+  if (!candidateRec)
+    return Response.json(
+      { error: "No account found for this email. Please register first." },
+      { status: 404 }
+    );
+  const candidate_name = candidateRec.name;
+  const phone = candidateRec.phone ?? "";
 
   // Resolve + validate the quiz:
   // 1. explicit quiz_id (sent by the candidate's quiz cards, or admin/testing) —
@@ -90,13 +102,6 @@ export async function POST(req: NextRequest) {
       { status: 403 }
     );
   }
-
-  // Keep the admin's candidate directory in sync with real exam-takers
-  // (non-fatal — an exam never blocks on this).
-  const { error: candErr } = await supabase
-    .from("candidates")
-    .upsert({ name: candidate_name, email, phone: phone || null }, { onConflict: "email" });
-  if (candErr) console.error("Candidate upsert failed:", candErr.message);
 
   // Questions for this quiz via the many-to-many link table.
   const { data: links, error: lError } = await supabase
