@@ -46,6 +46,18 @@ export interface Question {
   created_at?: string;
 }
 
+/** Admin-assigned quiz for a candidate email (drives the candidate portal). */
+export interface Assignment {
+  id: string;
+  email: string;
+  quiz_id: string;
+  quiz_name: string;
+  total_questions: number;
+  timer_mode: TimerMode;
+  completed: boolean; // has a submitted attempt for this email + quiz
+  created_at: string;
+}
+
 /** Candidate attempt / result record (Candidates tab). */
 export interface Attempt {
   id: string;
@@ -81,6 +93,7 @@ export interface ExamStartResponse {
   timer_mode: TimerMode;
   total_marks: number;
   duration_seconds: number; // whole-exam timer (total mode)
+  pending_after: number; // exams still assigned to this email after this one
   questions: ExamQuestion[];
 }
 

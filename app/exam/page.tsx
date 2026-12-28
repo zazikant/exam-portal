@@ -6,7 +6,6 @@ import {
   ExamStartResponse,
   ExamSubmitResponse,
   OPTION_LETTERS,
-  Quiz,
   TimerMode,
 } from "@/lib/types";
 
@@ -19,8 +18,6 @@ export default function ExamPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
-  const [quizId, setQuizId] = useState("");
-  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [formError, setFormError] = useState("");
   const [starting, setStarting] = useState(false);
 
@@ -36,6 +33,7 @@ export default function ExamPage() {
 
   // Result
   const [result, setResult] = useState<ExamSubmitResponse | null>(null);
+  const [pendingAfter, setPendingAfter] = useState(0);
 
   // Refs read by the timer callback (kept in sync via effects, never during render).
   const answersRef = useRef<Record<string, number>>({});
@@ -50,26 +48,6 @@ export default function ExamPage() {
   useEffect(() => {
     attemptIdRef.current = attemptId;
   }, [attemptId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/quizzes");
-        const json = await res.json();
-        if (!cancelled) {
-          const list: Quiz[] = Array.isArray(json.quizzes) ? json.quizzes : [];
-          setQuizzes(list);
-          if (list.length > 0) setQuizId(list[0].id);
-        }
-      } catch {
-        /* quiz list stays empty; form shows an error on submit */
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const submitExam = useCallback(async () => {
     if (submittedRef.current) return;
@@ -135,7 +113,6 @@ export default function ExamPage() {
     setFormError("");
     if (!name.trim()) return setFormError("Please enter your name");
     if (!email.trim()) return setFormError("Please enter your email");
-    if (!quizId) return setFormError("Please select a quiz");
 
     setStarting(true);
     try {
@@ -146,7 +123,7 @@ export default function ExamPage() {
           candidate_name: name,
           email,
           phone,
-          quiz_id: quizId,
+          // No quiz_id — the server resolves the next pending assigned quiz.
         }),
       });
       const json = await res.json();
@@ -163,6 +140,7 @@ export default function ExamPage() {
       setQuestions(data.questions);
       setAnswers({});
       setCurrent(0);
+      setPendingAfter(data.pending_after ?? 0);
       if (data.timer_mode === "total") {
         endsAtRef.current = Date.now() + data.duration_seconds * 1000;
         setSecondsLeft(data.duration_seconds);
@@ -204,8 +182,9 @@ export default function ExamPage() {
         <div className="mx-auto max-w-md rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
           <h2 className="mb-1 text-base font-semibold text-gray-800">Candidate Details</h2>
           <p className="mb-4 text-xs text-gray-500">
-            Questions are randomized on every attempt. You pass at the quiz&apos;s passing
-            percentage of the total marks.
+            Enter your details — the exam assigned to your email by the administrator will start
+            automatically. Questions are randomized on every attempt, and you pass at the
+            quiz&apos;s passing percentage of the total marks.
           </p>
           <div className="space-y-3">
             <label className="block">
@@ -213,7 +192,9 @@ export default function ExamPage() {
               <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Email</span>
+              <span className="mb-1 block text-xs font-medium text-gray-600">
+                Email (the one your exam was assigned to)
+              </span>
               <input
                 className={inputCls}
                 type="email"
@@ -225,24 +206,10 @@ export default function ExamPage() {
               <span className="mb-1 block text-xs font-medium text-gray-600">Phone Number</span>
               <input className={inputCls} value={phone} onChange={(e) => setPhone(e.target.value)} />
             </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Quiz</span>
-              <select className={inputCls} value={quizId} onChange={(e) => setQuizId(e.target.value)}>
-                {quizzes.length === 0 && <option value="">No quizzes available yet</option>}
-                {quizzes.map((z) => (
-                  <option key={z.id} value={z.id}>
-                    {z.quiz_name} — {z.total_questions} questions ·{" "}
-                    {z.timer_mode === "per_question"
-                      ? "timed per question, no going back"
-                      : "single timer, free navigation"}
-                  </option>
-                ))}
-              </select>
-            </label>
             {formError && <p className="text-xs text-red-600">{formError}</p>}
             <button
               onClick={startExam}
-              disabled={starting || !quizId}
+              disabled={starting}
               className="w-full rounded bg-blue-600 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
             >
               {starting ? "Preparing your exam…" : "Start Exam"}
@@ -407,13 +374,29 @@ export default function ExamPage() {
             %
           </p>
 
+          {pendingAfter > 0 && (
+            <p className="mt-4 rounded bg-blue-50 px-3 py-2 text-xs text-blue-700">
+              You have {pendingAfter} more exam{pendingAfter === 1 ? "" : "s"} assigned — click
+              &ldquo;Start Next Exam&rdquo; below when you are ready.
+            </p>
+          )}
+
           <div className="mt-8 flex justify-center gap-2">
-            <button
-              onClick={retake}
-              className="rounded border border-gray-300 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50"
-            >
-              Take Another Exam
-            </button>
+            {pendingAfter > 0 ? (
+              <button
+                onClick={retake}
+                className="rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+              >
+                Start Next Exam
+              </button>
+            ) : (
+              <button
+                onClick={retake}
+                className="rounded border border-gray-300 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50"
+              >
+                Take Another Exam
+              </button>
+            )}
           </div>
         </div>
       )}

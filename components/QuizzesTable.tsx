@@ -14,6 +14,7 @@ export default function QuizzesTable({
 }) {
   const [rows, setRows] = useState<Quiz[]>([]);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
   const [modal, setModal] = useState<"add" | { edit: Quiz } | null>(null);
 
   useEffect(() => {
@@ -35,6 +36,9 @@ export default function QuizzesTable({
     };
   }, [refreshToken]);
 
+  const query = search.trim().toLowerCase();
+  const visible = query ? rows.filter((r) => r.quiz_name.toLowerCase().includes(query)) : rows;
+
   async function handleDelete(quiz: Quiz) {
     if (
       !confirm(
@@ -52,9 +56,15 @@ export default function QuizzesTable({
 
   return (
     <div>
-      <div className="mb-3 flex items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <input
+          className="w-64 rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-black outline-none focus:border-blue-500"
+          placeholder="Search quizzes…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
         <span className="text-xs text-gray-500">
-          {rows.length} quiz{rows.length === 1 ? "" : "es"}
+          {visible.length} quiz{visible.length === 1 ? "" : "zes"}
         </span>
         <button
           onClick={() => setModal("add")}
@@ -84,16 +94,17 @@ export default function QuizzesTable({
                 </td>
               </tr>
             )}
-            {!loading && rows.length === 0 && (
+            {!loading && visible.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-3 py-8 text-center text-sm text-gray-400">
-                  No quizzes yet. Click &ldquo;Add Quiz&rdquo; to create one, then add questions in the
-                  Question Bank tab.
+                  {query
+                    ? "No quizzes match your search."
+                    : "No quizzes yet. Click \u201cAdd Quiz\u201d to create one, then add questions in the Question Bank tab."}
                 </td>
               </tr>
             )}
             {!loading &&
-              rows.map((q) => {
+              visible.map((q) => {
                 const missing = q.total_questions - (q.question_count ?? 0);
                 return (
                   <tr key={q.id} className="border-b border-gray-100 text-gray-700 hover:bg-gray-50">

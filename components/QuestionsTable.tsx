@@ -21,6 +21,7 @@ export default function QuestionsTable({
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [loading, setLoading] = useState(true);
   const [quizFilter, setQuizFilter] = useState("");
+  const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [modal, setModal] = useState<"add" | "upload" | { edit: Question } | null>(null);
 
@@ -58,9 +59,17 @@ export default function QuestionsTable({
     onChanged();
   }
 
-  const filtered = quizFilter
-    ? questions.filter((q) => q.quiz_id === quizFilter)
-    : questions;
+  const query = search.trim().toLowerCase();
+  const filtered = questions.filter((q) => {
+    if (quizFilter && q.quiz_id !== quizFilter) return false;
+    if (!query) return true;
+    return (
+      q.question_text.toLowerCase().includes(query) ||
+      questionOptions(q).some((o) => o.toLowerCase().includes(query)) ||
+      (q.quiz_name ?? "").toLowerCase().includes(query) ||
+      q.difficulty.toLowerCase().includes(query)
+    );
+  });
 
   const difficultyBadge = (d: string) =>
     d === "Easy"
@@ -84,6 +93,12 @@ export default function QuestionsTable({
             </option>
           ))}
         </select>
+        <input
+          className="w-64 rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-black outline-none focus:border-blue-500"
+          placeholder="Search questions…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
         <span className="text-xs text-gray-500">
           {filtered.length} question{filtered.length === 1 ? "" : "s"}
         </span>
@@ -129,7 +144,9 @@ export default function QuestionsTable({
             {!loading && filtered.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-3 py-8 text-center text-sm text-gray-400">
-                  No questions yet. Add one manually or upload a CSV.
+                  {query
+                    ? "No questions match your search."
+                    : "No questions yet. Add one manually or upload a CSV."}
                 </td>
               </tr>
             )}

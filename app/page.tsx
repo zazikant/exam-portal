@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import AssignmentsTable from "@/components/AssignmentsTable";
 import ResultsTable from "@/components/ResultsTable";
 import QuizzesTable from "@/components/QuizzesTable";
 import QuestionsTable from "@/components/QuestionsTable";
@@ -53,10 +54,26 @@ export default function AdminHome() {
       </nav>
 
       {tab === "candidates" && (
-        <ResultsTable
-          refreshToken={dataVersion}
-          onChanged={() => setDataVersion((v) => v + 1)}
-        />
+        <div className="space-y-8">
+          <section>
+            <h2 className="mb-2 text-sm font-semibold text-gray-700">Quiz Assignments</h2>
+            <p className="mb-3 text-xs text-gray-500">
+              Assign quizzes to a candidate email — on the exam page the candidate just enters
+              their details and the next pending assigned quiz starts automatically.
+            </p>
+            <AssignmentsTable
+              refreshToken={dataVersion}
+              onChanged={() => setDataVersion((v) => v + 1)}
+            />
+          </section>
+          <section>
+            <h2 className="mb-2 text-sm font-semibold text-gray-700">Candidate Records</h2>
+            <ResultsTable
+              refreshToken={dataVersion}
+              onChanged={() => setDataVersion((v) => v + 1)}
+            />
+          </section>
+        </div>
       )}
       {tab === "quizzes" && (
         <QuizzesTable
