@@ -6,6 +6,7 @@ import AssignmentsTable from "@/components/AssignmentsTable";
 import ResultsTable from "@/components/ResultsTable";
 import QuizzesTable from "@/components/QuizzesTable";
 import QuestionsTable from "@/components/QuestionsTable";
+import SettingsModal from "@/components/SettingsModal";
 
 type TabKey = "candidates" | "quizzes" | "questions";
 
@@ -19,6 +20,7 @@ export default function AdminHome() {
   const [tab, setTab] = useState<TabKey>("candidates");
   // Bumped after every mutation — triggers the active table to refetch.
   const [dataVersion, setDataVersion] = useState(0);
+  const [showSettings, setShowSettings] = useState(false);
 
   return (
     <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">
@@ -29,12 +31,21 @@ export default function AdminHome() {
             Manage candidates, quizzes and the question bank.
           </p>
         </div>
-        <Link
-          href="/exam"
-          className="rounded bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-700"
-        >
-          Candidate Portal →
-        </Link>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowSettings(true)}
+            className="rounded border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            title="Global Easy / Medium / Hard seconds per question"
+          >
+            ⚙ Difficulty Timings
+          </button>
+          <Link
+            href="/exam"
+            className="rounded bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-700"
+          >
+            Candidate Portal →
+          </Link>
+        </div>
       </header>
 
       <nav className="mb-4 flex gap-1 border-b border-gray-200">
@@ -85,6 +96,13 @@ export default function AdminHome() {
         <QuestionsTable
           refreshToken={dataVersion}
           onChanged={() => setDataVersion((v) => v + 1)}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          onClose={() => setShowSettings(false)}
+          onSaved={() => setShowSettings(false)}
         />
       )}
     </main>

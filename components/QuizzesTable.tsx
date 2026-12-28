@@ -42,7 +42,7 @@ export default function QuizzesTable({
   async function handleDelete(quiz: Quiz) {
     if (
       !confirm(
-        `Delete quiz "${quiz.quiz_name}"?\n\nIts ${quiz.question_count ?? 0} question(s) will also be removed. Candidate result records are kept.`
+        `Delete quiz "${quiz.quiz_name}"?\n\nQuestions that only belong to this quiz will also be removed (shared questions stay in their other quizzes). Candidate result records are kept.`
       )
     )
       return;
@@ -129,7 +129,21 @@ export default function QuizzesTable({
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-2">{q.total_questions}</td>
+                    <td className="px-3 py-2">
+                      {q.total_questions}
+                      <span
+                        className={`ml-2 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                          q.select_random ? "bg-purple-100 text-purple-700" : "bg-gray-100 text-gray-600"
+                        }`}
+                        title={
+                          q.select_random
+                            ? "A random subset is chosen per candidate"
+                            : "Everyone gets the first N questions in bank order"
+                        }
+                      >
+                        {q.select_random ? "🎲 random" : "→ fixed"}
+                      </span>
+                    </td>
                     <td className="px-3 py-2 font-semibold text-gray-900">{q.passing_percent}%</td>
                     <td className="px-3 py-2">
                       <span

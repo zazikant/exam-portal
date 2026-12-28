@@ -3,21 +3,23 @@
 import { useState } from "react";
 import { Difficulty, OPTION_LETTERS, Question, Quiz } from "@/lib/types";
 
-/** Add/Edit question modal — up to 8 options, difficulty, marks, duration. */
+/** Add/Edit question modal — up to 8 options, difficulty, marks. */
 export default function QuestionModal({
   initial,
   quizzes,
-  initialQuizId,
+  initialQuizIds,
   onClose,
   onSaved,
 }: {
   initial: Question | null;
   quizzes: Quiz[];
-  initialQuizId?: string;
+  initialQuizIds?: string[];
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [quizId, setQuizId] = useState(initial?.quiz_id ?? initialQuizId ?? quizzes[0]?.id ?? "");
+  const [quizIds, setQuizIds] = useState<Set<string>>(
+    new Set(initial?.quiz_ids ?? initialQuizIds ?? [])
+  );
   const [questionText, setQuestionText] = useState(initial?.question_text ?? "");
   const [options, setOptions] = useState<string[]>(
     initial
@@ -29,11 +31,19 @@ export default function QuestionModal({
   const [correctOption, setCorrectOption] = useState(initial?.correct_option ?? 1);
   const [difficulty, setDifficulty] = useState<Difficulty>(initial?.difficulty ?? "Medium");
   const [totalMarks, setTotalMarks] = useState(String(initial?.total_marks ?? 1));
-  const [durationMinutes, setDurationMinutes] = useState(String(initial?.duration_minutes ?? 1));
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const filledCount = options.filter((o) => o.trim() !== "").length;
+
+  function toggleQuiz(id: string) {
+    setQuizIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   function setOption(i: number, value: string) {
     setOptions((prev) => {
@@ -52,12 +62,11 @@ export default function QuestionModal({
     try {
       const payload: Record<string, unknown> = {
         id: initial?.id,
-        quiz_id: quizId,
+        quiz_ids: Array.from(quizIds),
         question_text: questionText,
         correct_option: correctOption,
         difficulty,
         total_marks: Number(totalMarks),
-        duration_minutes: Number(durationMinutes),
       };
       options.forEach((o, i) => (payload["option_" + (i + 1)] = o));
 
@@ -89,16 +98,29 @@ export default function QuestionModal({
           {initial ? "Edit Question" : "Add Question"}
         </div>
         <div className="space-y-4 overflow-y-auto px-5 py-4">
-          <label className="block">
-            <span className="mb-1 block text-xs font-medium text-gray-600">Quiz</span>
-            <select className={inputCls} value={quizId} onChange={(e) => setQuizId(e.target.value)}>
-              {quizzes.map((q) => (
-                <option key={q.id} value={q.id}>
-                  {q.quiz_name}
-                </option>
+          <div>
+            <span className="mb-1 block text-xs font-medium text-gray-600">
+              Quizzes (the same question can be in multiple quizzes — tick all that apply)
+            </span>
+            {quizzes.length === 0 && (
+              <p className="text-xs text-red-600">Create a quiz first.</p>
+            )}
+            <div className="max-h-32 space-y-1 overflow-y-auto rounded border border-gray-200 p-2">
+              {quizzes.map((z) => (
+                <label
+                  key={z.id}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-gray-50"
+                >
+                  <input
+                    type="checkbox"
+                    checked={quizIds.has(z.id)}
+                    onChange={() => toggleQuiz(z.id)}
+                  />
+                  <span className="text-gray-700">{z.quiz_name}</span>
+                </label>
               ))}
-            </select>
-          </label>
+            </div>
+          </div>
 
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-gray-600">Question</span>
@@ -142,7 +164,7 @@ export default function QuestionModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 gap-4">
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-gray-600">Difficulty Level</span>
               <select
@@ -154,6 +176,9 @@ export default function QuestionModal({
                 <option>Medium</option>
                 <option>Hard</option>
               </select>
+              <span className="mt-1 block text-[11px] text-gray-400">
+                Per-question timing comes from the global Easy / Medium / Hard seconds settings.
+              </span>
             </label>
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-gray-600">Total Marks</span>
@@ -165,25 +190,14 @@ export default function QuestionModal({
                 onChange={(e) => setTotalMarks(e.target.value)}
               />
             </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-gray-600">
-                Quiz Duration (minutes)
-              </span>
-              <input
-                className={inputCls}
-                type="number"
-                min={1}
-                value={durationMinutes}
-                onChange={(e) => setDurationMinutes(e.target.value)}
-              />
-            </label>
           </div>
 
           {error && <p className="text-xs text-red-600">{error}</p>}
         </div>
         <div className="flex items-center justify-between gap-2 border-t border-gray-200 px-5 py-3">
           <span className="text-[11px] text-gray-400">
-            {filledCount} option{filledCount === 1 ? "" : "s"} filled
+            {filledCount} option{filledCount === 1 ? "" : "s"} filled · {quizIds.size} quiz
+            {quizIds.size === 1 ? "" : "zes"} selected
           </span>
           <div className="flex gap-2">
             <button
@@ -194,7 +208,7 @@ export default function QuestionModal({
             </button>
             <button
               onClick={save}
-              disabled={saving || !quizId}
+              disabled={saving || quizIds.size === 0 || quizzes.length === 0}
               className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
             >
               {saving ? "Saving…" : "Save Question"}

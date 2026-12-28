@@ -13,6 +13,14 @@ export type TimerMode = "total" | "per_question";
 
 export const TIMER_MODES: TimerMode[] = ["total", "per_question"];
 
+/** Global admin settings — seconds per question by difficulty. */
+export interface AppSettings {
+  easy_seconds: number;
+  medium_seconds: number;
+  hard_seconds: number;
+  updated_at?: string;
+}
+
 /** Quizzes tab record (question_count is merged in by the API). */
 export interface Quiz {
   id: string;
@@ -20,17 +28,18 @@ export interface Quiz {
   total_questions: number;
   passing_percent: number;
   timer_mode: TimerMode;
+  select_random: boolean; // random subset per candidate vs first-N in bank order
   is_default?: boolean; // served to candidates without an assignment
   question_count?: number;
   created_at?: string;
   updated_at?: string;
 }
 
-/** Question Bank record as stored in Postgres. */
+/** Question Bank record (multi-quiz: the same question can live in several quizzes). */
 export interface Question {
   id: string;
-  quiz_id: string;
-  quiz_name?: string; // joined in by the API for the admin table
+  quiz_ids: string[];
+  quiz_names: string[];
   question_text: string;
   option_1: string;
   option_2: string;
@@ -43,7 +52,6 @@ export interface Question {
   correct_option: number; // 1..8
   difficulty: Difficulty;
   total_marks: number;
-  duration_minutes: number;
   created_at?: string;
 }
 

@@ -212,6 +212,9 @@ export default function ExamPage() {
   const answeredCount = Object.keys(answers).length;
   const noGoingBack = timerMode === "per_question";
 
+  const fmtSecs = (s: number) =>
+    s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}`;
+
   const inputCls =
     "w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm text-black outline-none focus:border-blue-500";
 
@@ -402,7 +405,7 @@ export default function ExamPage() {
             <p className="mb-1 text-xs font-medium uppercase tracking-wide text-gray-400">
               Question {current + 1} · {questions[current].marks} mark
               {questions[current].marks === 1 ? "" : "s"}
-              {noGoingBack && ` · ${questions[current].duration_seconds / 60} min limit`}
+              {noGoingBack && ` · ${fmtSecs(questions[current].duration_seconds)} limit`}
             </p>
             <p className="mb-4 text-base font-medium text-gray-900">
               {questions[current].question_text}

@@ -17,6 +17,7 @@ export default function QuizModal({
   const [totalQuestions, setTotalQuestions] = useState(String(initial?.total_questions ?? 40));
   const [passingPercent, setPassingPercent] = useState(String(initial?.passing_percent ?? 40));
   const [timerMode, setTimerMode] = useState<TimerMode>(initial?.timer_mode ?? "total");
+  const [selectRandom, setSelectRandom] = useState(initial?.select_random ?? true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -33,6 +34,7 @@ export default function QuizModal({
           total_questions: Number(totalQuestions),
           passing_percent: Number(passingPercent),
           timer_mode: timerMode,
+          select_random: selectRandom,
         }),
       });
       const json = await res.json().catch(() => null);
@@ -69,16 +71,33 @@ export default function QuizModal({
             />
           </label>
           <div className="grid grid-cols-2 gap-4">
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Total Number of Questions</span>
-              <input
-                className={inputCls}
-                type="number"
-                min={1}
-                value={totalQuestions}
-                onChange={(e) => setTotalQuestions(e.target.value)}
-              />
-            </label>
+            <div>
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-gray-600">
+                  Total Number of Questions
+                </span>
+                <input
+                  className={inputCls}
+                  type="number"
+                  min={1}
+                  value={totalQuestions}
+                  onChange={(e) => setTotalQuestions(e.target.value)}
+                />
+              </label>
+              <label className="mt-2 flex cursor-pointer items-start gap-2 rounded border border-gray-200 px-2.5 py-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={selectRandom}
+                  onChange={(e) => setSelectRandom(e.target.checked)}
+                />
+                <span className="text-xs text-gray-600">
+                  <strong className="block text-gray-900">Select Random Questions</strong>
+                  Pick the questions randomly per candidate — each email gets a different
+                  set. Unchecked: everyone gets the first N questions in bank order.
+                </span>
+              </label>
+            </div>
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-gray-600">Passing Percentage (%)</span>
               <input

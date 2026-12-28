@@ -4,8 +4,8 @@ import { useRef, useState } from "react";
 import { Quiz } from "@/lib/types";
 
 const TEMPLATE =
-  "question,option_1,option_2,option_3,option_4,correct_option,difficulty,total_marks,duration_minutes\n" +
-  '"What is 2 + 2?","3","4","5","6",2,Easy,1,1';
+  "question,option_1,option_2,option_3,option_4,correct_option,difficulty,total_marks\n" +
+  '"What is 2 + 2?","3","4","5","6",2,Easy,1';
 
 interface BulkResult {
   inserted: number;
@@ -118,7 +118,7 @@ export default function QuestionsUploadModal({
             <summary className="cursor-pointer font-medium">Expected CSV format</summary>
             <p className="mt-2">
               Header (any column order, case-insensitive):{" "}
-              <code className="font-mono">question, option_1 … option_8, correct_option, difficulty, total_marks, duration_minutes</code>
+              <code className="font-mono">question, option_1 … option_8, correct_option, difficulty, total_marks</code>
             </p>
             <ul className="mt-1 list-inside list-disc space-y-0.5">
               <li>
@@ -128,7 +128,8 @@ export default function QuestionsUploadModal({
                 <code className="font-mono">difficulty</code> — Easy / Medium / Hard (default Medium)
               </li>
               <li>
-                <code className="font-mono">total_marks</code>, <code className="font-mono">duration_minutes</code> — default 1 each
+                <code className="font-mono">total_marks</code> — default 1 (per-question timing
+                comes from the global difficulty settings)
               </li>
             </ul>
             <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-gray-500">

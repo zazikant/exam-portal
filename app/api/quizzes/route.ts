@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { supabase } from "@/lib/supabase";
 
-/** GET /api/quizzes — all quizzes with their live question counts. */
+/** GET /api/quizzes — all quizzes with their live question counts (many-to-many). */
 export async function GET() {
   const { data: quizzes, error } = await supabase
     .from("quizzes")
@@ -9,14 +9,14 @@ export async function GET() {
     .order("created_at", { ascending: false });
   if (error) return Response.json({ error: error.message }, { status: 500 });
 
-  const { data: questions, error: qErr } = await supabase
-    .from("questions")
+  const { data: links, error: qErr } = await supabase
+    .from("question_quizzes")
     .select("quiz_id");
   if (qErr) return Response.json({ error: qErr.message }, { status: 500 });
 
   const counts = new Map<string, number>();
-  for (const q of questions ?? []) {
-    counts.set(q.quiz_id, (counts.get(q.quiz_id) ?? 0) + 1);
+  for (const l of links ?? []) {
+    counts.set(l.quiz_id, (counts.get(l.quiz_id) ?? 0) + 1);
   }
 
   return Response.json({
@@ -33,6 +33,7 @@ interface QuizBody {
   total_questions?: number | string;
   passing_percent?: number | string;
   timer_mode?: string;
+  select_random?: boolean;
 }
 
 function parseQuizBody(body: QuizBody) {
@@ -40,6 +41,7 @@ function parseQuizBody(body: QuizBody) {
   const total_questions = Number(body.total_questions);
   const passing_percent = Number(body.passing_percent);
   const timer_mode = body.timer_mode === "per_question" ? "per_question" : "total";
+  const select_random = body.select_random !== false; // default true
 
   if (!quiz_name) return { error: "Quiz Name is required" } as const;
   if (
@@ -51,7 +53,7 @@ function parseQuizBody(body: QuizBody) {
   if (!Number.isInteger(passing_percent) || passing_percent < 0 || passing_percent > 100)
     return { error: "Passing Percentage must be a whole number between 0 and 100" } as const;
 
-  return { quiz_name, total_questions, passing_percent, timer_mode } as const;
+  return { quiz_name, total_questions, passing_percent, timer_mode, select_random } as const;
 }
 
 /** POST /api/quizzes — create a quiz. */
@@ -67,6 +69,7 @@ export async function POST(req: NextRequest) {
       total_questions: parsed.total_questions,
       passing_percent: parsed.passing_percent,
       timer_mode: parsed.timer_mode,
+      select_random: parsed.select_random,
     })
     .select()
     .single();
@@ -89,6 +92,7 @@ export async function PUT(req: NextRequest) {
       total_questions: parsed.total_questions,
       passing_percent: parsed.passing_percent,
       timer_mode: parsed.timer_mode,
+      select_random: parsed.select_random,
     })
     .eq("id", body.id)
     .select()
@@ -123,12 +127,28 @@ export async function PATCH(req: NextRequest) {
   return Response.json({ quiz: data });
 }
 
-/** DELETE /api/quizzes — delete a quiz (questions cascade; attempts keep their quiz_name). */
+/** DELETE /api/quizzes — delete a quiz. Questions that only belonged to this
+ * quiz (no remaining memberships) are removed too; shared questions survive. */
 export async function DELETE(req: NextRequest) {
   const body = (await req.json()) as { id?: string };
   if (!body.id) return Response.json({ error: "id is required" }, { status: 400 });
 
   const { error } = await supabase.from("quizzes").delete().eq("id", body.id);
   if (error) return Response.json({ error: error.message }, { status: 500 });
-  return Response.json({ deleted: true });
+
+  // Clean up orphaned questions (no quiz memberships left after the cascade).
+  const { data: linked, error: lErr } = await supabase
+    .from("question_quizzes")
+    .select("question_id");
+  if (lErr) return Response.json({ error: lErr.message }, { status: 500 });
+  const { data: allQuestions, error: qErr } = await supabase.from("questions").select("id");
+  if (qErr) return Response.json({ error: qErr.message }, { status: 500 });
+  const linkedIds = new Set((linked ?? []).map((l) => l.question_id));
+  const orphans = (allQuestions ?? []).filter((q) => !linkedIds.has(q.id)).map((q) => q.id);
+  if (orphans.length > 0) {
+    const { error: oErr } = await supabase.from("questions").delete().in("id", orphans);
+    if (oErr) return Response.json({ error: oErr.message }, { status: 500 });
+  }
+
+  return Response.json({ deleted: true, questions_removed: orphans.length });
 }

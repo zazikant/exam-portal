@@ -43,12 +43,12 @@ export async function GET(req: NextRequest) {
     (attempts ?? []).map((a) => [a.quiz_id as string, a])
   );
 
-  // Live question counts for the candidate's quizzes.
+  // Live question counts for the candidate's quizzes (many-to-many links).
   const quizIds = new Set<string>();
   for (const a of assignments ?? []) if (a.quiz_id) quizIds.add(a.quiz_id);
   if (defQuiz?.id) quizIds.add(defQuiz.id);
   const { data: questionRows, error: qErr } = quizIds.size
-    ? await supabase.from("questions").select("quiz_id").in("quiz_id", Array.from(quizIds))
+    ? await supabase.from("question_quizzes").select("quiz_id").in("quiz_id", Array.from(quizIds))
     : { data: [] as { quiz_id: string }[] | null, error: null };
   if (qErr) return Response.json({ error: qErr.message }, { status: 500 });
   const counts = new Map<string, number>();

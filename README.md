@@ -13,14 +13,34 @@ deployment from this GitHub repo.
 
 ## How it works
 
-### Database (Supabase, 4 tables)
+### Database (Supabase, 6 tables)
 
 | Table | Purpose |
 | --- | --- |
-| `quizzes` | Quiz Name, Total Number of Questions, **Passing Percentage**, **Timing Mode**, **★ Default flag** |
-| `questions` | Question, option_1…option_8 (up to 8 options), correct_option, Difficulty (Easy/Medium/Hard), Total Marks, Quiz Duration |
+| `quizzes` | Quiz Name, Total Number of Questions, **Select Random Questions**, **Passing Percentage**, **Timing Mode**, **★ Default flag** |
+| `questions` | Question, option_1…option_8 (up to 8 options), correct_option, Difficulty (Easy/Medium/Hard), Total Marks |
+| `question_quizzes` | Many-to-many — **the same question can live in multiple quizzes** |
 | `assignments` | Admin-assigned quizzes per candidate email (drives the candidate portal — no quiz dropdown) |
-| `attempts` | Candidate Name, Email, Phone, quiz, randomized question ids, answers, marks_obtained, total_marks, passing threshold snapshot, passed |
+| `app_settings` | Global difficulty timings: seconds per question for Easy / Medium / Hard |
+| `attempts` | Candidate Name, Email, Phone, quiz, served question ids, answers, marks_obtained, total_marks, passing threshold snapshot, passed |
+
+### Question sharing + random selection
+
+- In the Question Bank, each question is linked to **one or more quizzes via
+  checkboxes** — the same question can appear in multiple quizzes.
+- Each quiz has a **"Select Random Questions"** checkbox (next to Total Number
+  of Questions):
+  - **Checked (default)** — the exam serves `total_questions` questions chosen
+    **randomly from the bank**, freshly shuffled **per candidate/email**.
+  - **Unchecked** — everyone gets the first N questions in bank order
+    (deterministic set).
+
+### Difficulty timings (global)
+
+The admin sets **seconds per question** for Easy / Medium / Hard in the
+**⚙ Difficulty Timings** modal (admin header). Question timing is derived from
+its difficulty — used for the per-question countdown (per-question mode) and
+summed for the whole-exam timer (total mode).
 
 ### Candidate flow (quiz cards, no dropdown)
 
@@ -47,17 +67,18 @@ and snapshotted onto the attempt, so results stay stable even if the quiz is edi
 
 | Mode | Behavior |
 | --- | --- |
-| **Total exam time** | One countdown for the whole exam — the sum of the served questions' durations. The candidate can move back and forth freely (Previous / Next, clickable palette). |
-| **Per-question time limit** | Each question has its own countdown (its duration). Once the candidate moves ahead they **cannot go back**, and leftover time is not carried forward. Expiring a question auto-advances; expiring the last one auto-submits. |
+| **Total exam time** | One countdown for the whole exam — the sum of the served questions' difficulty timings. The candidate can move back and forth freely (Previous / Next, clickable palette). |
+| **Per-question time limit** | Each question has its own countdown (its difficulty's seconds). Once the candidate moves ahead they **cannot go back**, and leftover time is not carried forward. Expiring a question auto-advances; expiring the last one auto-submits. |
 
 ### Exam flow (randomized per candidate)
 
 1. `GET /api/exam/available?email=` — the candidate's quiz cards (pending +
    completed assignments + the default quiz, with status and marks).
 2. `POST /api/exam/start` — validates the chosen quiz (pending assignment or
-   default), picks `total_questions` **random** questions from the quiz's bank
-   (fresh Fisher–Yates shuffle every attempt), creates an `attempts` row, and
-   returns the questions **without correct answers**.
+   default), selects `total_questions` questions from the bank (random subset
+   per attempt, or first-N in bank order when "Select Random Questions" is
+   off), times each question by the global difficulty settings, creates an
+   `attempts` row, and returns the questions **without correct answers**.
 2. Candidate answers; the timer auto-submits (total mode) or auto-advances (per-question mode)
    when time runs out.
 3. `POST /api/exam/submit` — grades **server-side** (correct answers never reach the browser),
@@ -70,23 +91,25 @@ and snapshotted onto the attempt, so results stay stable even if the quiz is edi
     table with search, pending/completed status and unassign.
   - *Candidate Records*: spreadsheet table (Name, Email, Phone, Quiz, Marks,
     Result, Date), free-text search, delete, **CSV download**.
-- **Quizzes** — add/edit/delete quizzes (name, total questions, passing %, timing
-  mode), search bar, and a "needs N more questions" badge when the bank is short.
+- **Quizzes** — add/edit/delete quizzes (name, total questions, **Select Random
+  Questions** toggle, passing %, timing mode), search bar, a "🎲 random / → fixed"
+  badge, and a "needs N more questions" badge when the bank is short.
 - **Question Bank** — add/edit/delete questions (up to 8 options, difficulty,
-  marks, duration), quiz filter + free-text search, expandable options view,
-  and **bulk CSV upload**.
+  marks, **multi-quiz checkboxes**), quiz filter + free-text search, expandable
+  options view, and **bulk CSV upload**.
 
 ### API routes
 
 | Route | Methods | Purpose |
 | --- | --- | --- |
 | `/api/quizzes` | GET/POST/PUT/PATCH/DELETE | Quiz CRUD (+ live question counts, PATCH sets/clears the default) |
-| `/api/questions` | GET/POST/PUT/DELETE | Question CRUD (supports up to 8 options) |
+| `/api/questions` | GET/POST/PUT/DELETE | Question CRUD (up to 8 options, multi-quiz links) |
 | `/api/questions/bulk` | POST | CSV bulk upload of questions for a quiz |
 | `/api/assignments` | GET/POST/DELETE | Assign quizzes to candidate emails |
+| `/api/settings` | GET/PUT | Global Easy / Medium / Hard seconds |
 | `/api/results` | GET/DELETE | Candidate attempt records |
 | `/api/exam/available` | GET | The candidate's quiz cards (assignments + default, with status) |
-| `/api/exam/start` | POST | Randomized exam generation (quiz availability validated) |
+| `/api/exam/start` | POST | Exam generation (quiz availability validated) |
 | `/api/exam/submit` | POST | Server-side scoring + result storage |
 
 ## Setup
@@ -131,8 +154,20 @@ create table public.questions (
   correct_option   integer not null check (correct_option between 1 and 8),
   difficulty       text not null default 'Medium' check (difficulty in ('Easy','Medium','Hard')),
   total_marks      integer not null default 1 check (total_marks > 0),
-  duration_minutes integer not null default 1 check (duration_minutes > 0),
   created_at       timestamptz not null default now()
+);
+
+create table public.question_quizzes (
+  question_id uuid not null references public.questions(id) on delete cascade,
+  quiz_id     uuid not null references public.quizzes(id) on delete cascade,
+  primary key (question_id, quiz_id)
+);
+
+create table public.app_settings (
+  id            int primary key default 1 check (id = 1),
+  easy_seconds   int not null default 45,
+  medium_seconds int not null default 60,
+  hard_seconds   int not null default 90
 );
 
 create table public.attempts (
@@ -193,9 +228,10 @@ npm run dev
 Header (any order, case-insensitive):
 
 ```
-question,option_1,option_2,option_3,option_4,option_5,option_6,option_7,option_8,correct_option,difficulty,total_marks,duration_minutes
+question,option_1,option_2,option_3,option_4,option_5,option_6,option_7,option_8,correct_option,difficulty,total_marks
 ```
 
 - `correct_option` — number `1`–`8` or letter `A`–`H`
 - `difficulty` — `Easy` / `Medium` / `Hard` (default `Medium`)
-- `total_marks`, `duration_minutes` — default `1` each
+- `total_marks` — default `1` (per-question timing comes from the global
+  Easy / Medium / Hard seconds settings)

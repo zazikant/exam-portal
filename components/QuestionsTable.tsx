@@ -61,12 +61,12 @@ export default function QuestionsTable({
 
   const query = search.trim().toLowerCase();
   const filtered = questions.filter((q) => {
-    if (quizFilter && q.quiz_id !== quizFilter) return false;
+    if (quizFilter && !q.quiz_ids.includes(quizFilter)) return false;
     if (!query) return true;
     return (
       q.question_text.toLowerCase().includes(query) ||
       questionOptions(q).some((o) => o.toLowerCase().includes(query)) ||
-      (q.quiz_name ?? "").toLowerCase().includes(query) ||
+      (q.quiz_names ?? []).join(", ").toLowerCase().includes(query) ||
       q.difficulty.toLowerCase().includes(query)
     );
   });
@@ -124,26 +124,25 @@ export default function QuestionsTable({
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
-              <th className="px-3 py-2">Quiz</th>
+              <th className="px-3 py-2">Quizzes</th>
               <th className="px-3 py-2">Question</th>
               <th className="px-3 py-2">Options</th>
               <th className="px-3 py-2">Difficulty</th>
               <th className="px-3 py-2">Marks</th>
-              <th className="px-3 py-2">Duration</th>
               <th className="px-3 py-2"></th>
             </tr>
           </thead>
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={7} className="px-3 py-8 text-center text-sm text-gray-400">
+                <td colSpan={6} className="px-3 py-8 text-center text-sm text-gray-400">
                   Loading…
                 </td>
               </tr>
             )}
             {!loading && filtered.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-3 py-8 text-center text-sm text-gray-400">
+                <td colSpan={6} className="px-3 py-8 text-center text-sm text-gray-400">
                   {query
                     ? "No questions match your search."
                     : "No questions yet. Add one manually or upload a CSV."}
@@ -159,7 +158,9 @@ export default function QuestionsTable({
                       className="cursor-pointer border-b border-gray-100 text-gray-700 hover:bg-gray-50"
                       onClick={() => setExpandedId(expandedId === q.id ? null : q.id)}
                     >
-                      <td className="px-3 py-2 text-xs text-gray-500">{q.quiz_name ?? "—"}</td>
+                      <td className="px-3 py-2 text-xs text-gray-500">
+                        {(q.quiz_names ?? []).join(", ") || "—"}
+                      </td>
                       <td className="max-w-md px-3 py-2 font-medium text-gray-900">
                         {q.question_text}
                       </td>
@@ -177,7 +178,6 @@ export default function QuestionsTable({
                         </span>
                       </td>
                       <td className="px-3 py-2">{q.total_marks}</td>
-                      <td className="px-3 py-2">{q.duration_minutes} min</td>
                       <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
                         <button
                           onClick={() => setModal({ edit: q })}
@@ -195,7 +195,7 @@ export default function QuestionsTable({
                     </tr>
                     {expandedId === q.id && (
                       <tr className="border-b border-gray-100 bg-gray-50/60">
-                        <td colSpan={7} className="px-3 py-3">
+                        <td colSpan={6} className="px-3 py-3">
                           <ul className="space-y-1 text-xs">
                             {options.map((o, i) => (
                               <li
@@ -225,7 +225,7 @@ export default function QuestionsTable({
         <QuestionModal
           initial={null}
           quizzes={quizzes}
-          initialQuizId={quizFilter || undefined}
+          initialQuizIds={quizFilter ? [quizFilter] : undefined}
           onClose={() => setModal(null)}
           onSaved={() => {
             setModal(null);

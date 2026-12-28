@@ -8,11 +8,12 @@ import { Difficulty } from "@/lib/types";
  *
  * Body: { quiz_id: string, csv: string }
  * CSV header (case-insensitive, any column order):
- *   question, option_1 .. option_8, correct_option, difficulty, total_marks, duration_minutes
+ *   question, option_1 .. option_8, correct_option, difficulty, total_marks
  *
  * correct_option can be a number (1-8) or a letter (A-H).
  * difficulty: Easy | Medium | Hard (default Medium).
- * total_marks (default 1) and duration_minutes (default 1).
+ * total_marks (default 1).
+ * Question timing comes from the global Easy/Medium/Hard seconds settings.
  */
 export async function POST(req: NextRequest) {
   const body = (await req.json()) as { quiz_id?: string; csv?: string };
@@ -45,7 +46,6 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: 'CSV must have a "correct_option" column' }, { status: 400 });
   const iDifficulty = col("difficulty");
   const iMarks = col("total_marks");
-  const iDuration = col("duration_minutes");
 
   const toInsert: Record<string, unknown>[] = [];
   const errors: { row: number; reason: string }[] = [];
@@ -91,18 +91,12 @@ export async function POST(req: NextRequest) {
       difficultyRaw === "Easy" || difficultyRaw === "Hard" ? difficultyRaw : "Medium";
 
     const total_marks = Number(get(iMarks) || "1");
-    const duration_minutes = Number(get(iDuration) || "1");
     if (!Number.isInteger(total_marks) || total_marks < 1 || total_marks > 100) {
       errors.push({ row: rowNo, reason: "total_marks must be a whole number between 1 and 100" });
       continue;
     }
-    if (!Number.isInteger(duration_minutes) || duration_minutes < 1 || duration_minutes > 180) {
-      errors.push({ row: rowNo, reason: "duration_minutes must be a whole number between 1 and 180" });
-      continue;
-    }
 
     toInsert.push({
-      quiz_id,
       question_text,
       option_1: optionValues[0],
       option_2: optionValues[1],
@@ -115,16 +109,23 @@ export async function POST(req: NextRequest) {
       correct_option,
       difficulty,
       total_marks,
-      duration_minutes,
     });
   }
 
   let inserted = 0;
   for (let i = 0; i < toInsert.length; i += 100) {
     const batch = toInsert.slice(i, i + 100);
-    const { error } = await supabase.from("questions").insert(batch);
+    const { data, error } = await supabase.from("questions").insert(batch).select("id");
     if (error) {
       return Response.json({ error: error.message, inserted_so_far: inserted }, { status: 500 });
+    }
+    // Link each new question to the target quiz (many-to-many).
+    const links = (data ?? []).map((q) => ({ question_id: q.id, quiz_id }));
+    if (links.length > 0) {
+      const { error: linkError } = await supabase.from("question_quizzes").insert(links);
+      if (linkError) {
+        return Response.json({ error: linkError.message, inserted_so_far: inserted }, { status: 500 });
+      }
     }
     inserted += batch.length;
   }
