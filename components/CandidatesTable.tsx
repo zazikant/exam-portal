@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import AssignQuizModal from "./AssignQuizModal";
+import { downloadCsv } from "@/lib/csv";
 import { Quiz } from "@/lib/types";
 
 export interface Candidate {
@@ -316,6 +317,15 @@ function CandidateModal({
 
 const CANDIDATE_CSV_TEMPLATE = "name,email,phone\nShashikant Zarekar,shashikant@example.com,9876543210";
 
+function downloadCandidateSample() {
+  downloadCsv("candidates-sample.csv", [
+    ["name", "email", "phone"],
+    ["Shashikant Zarekar", "shashikant@example.com", "9876543210"],
+    ["Priya Sharma", "priya.sharma@example.com", "9876500011"],
+    ["Rahul Verma", "rahul.verma@example.com", ""],
+  ]);
+}
+
 /** Bulk-upload candidates from pasted CSV or a CSV file — upsert by email. */
 function CandidatesUploadModal({
   onClose,
@@ -392,6 +402,13 @@ function CandidatesUploadModal({
               {fileName && <span className="truncate text-xs text-gray-500">{fileName}</span>}
             </div>
           </div>
+
+          <button
+            onClick={downloadCandidateSample}
+            className="flex items-center gap-1.5 self-start rounded border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          >
+            ⬇ Download Sample CSV
+          </button>
 
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-gray-600">

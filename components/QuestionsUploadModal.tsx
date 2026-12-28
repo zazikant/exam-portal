@@ -1,11 +1,21 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { downloadCsv } from "@/lib/csv";
 import { Quiz } from "@/lib/types";
 
 const TEMPLATE =
   "question,option_1,option_2,option_3,option_4,correct_option,difficulty,total_marks\n" +
   '"What is 2 + 2?","3","4","5","6",2,Easy,1';
+
+function downloadQuestionSample() {
+  downloadCsv("questions-sample.csv", [
+    ["question", "option_1", "option_2", "option_3", "option_4", "correct_option", "difficulty", "total_marks"],
+    ["What is 2 + 2?", "3", "4", "5", "6", "B", "Easy", "1"],
+    ["Which gas do plants absorb from the atmosphere?", "Oxygen", "Nitrogen", "Carbon dioxide", "Hydrogen", "C", "Medium", "1"],
+    ["What is the capital of India?", "Mumbai", "New Delhi", "Kolkata", "Chennai", "B", "Easy", "1"],
+  ]);
+}
 
 interface BulkResult {
   inserted: number;
@@ -100,6 +110,13 @@ export default function QuestionsUploadModal({
               {fileName && <span className="truncate text-xs text-gray-500">{fileName}</span>}
             </div>
           </div>
+
+          <button
+            onClick={downloadQuestionSample}
+            className="flex items-center gap-1.5 self-start rounded border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          >
+            ⬇ Download Sample CSV
+          </button>
 
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-gray-600">
