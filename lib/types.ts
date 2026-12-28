@@ -1,0 +1,92 @@
+export type Difficulty = "Easy" | "Medium" | "Hard";
+
+export const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard"];
+
+/** Quizzes tab record (question_count is merged in by the API). */
+export interface Quiz {
+  id: string;
+  quiz_name: string;
+  total_questions: number;
+  passing_marks: number;
+  question_count?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** Question Bank record as stored in Postgres. */
+export interface Question {
+  id: string;
+  quiz_id: string;
+  quiz_name?: string; // joined in by the API for the admin table
+  question_text: string;
+  option_1: string;
+  option_2: string;
+  option_3: string | null;
+  option_4: string | null;
+  option_5: string | null;
+  option_6: string | null;
+  option_7: string | null;
+  option_8: string | null;
+  correct_option: number; // 1..8
+  difficulty: Difficulty;
+  total_marks: number;
+  duration_minutes: number;
+  created_at?: string;
+}
+
+/** Candidate attempt / result record (Candidates tab). */
+export interface Attempt {
+  id: string;
+  candidate_name: string;
+  email: string;
+  phone: string | null;
+  quiz_id: string | null;
+  quiz_name: string;
+  marks_obtained: number;
+  total_marks: number;
+  passing_marks: number;
+  passed: boolean;
+  started_at: string;
+  submitted_at: string | null;
+}
+
+/** Question shape served to the candidate (never includes the correct answer). */
+export interface ExamQuestion {
+  id: string;
+  question_text: string;
+  options: string[];
+  marks: number;
+}
+
+/** Response of POST /api/exam/start. */
+export interface ExamStartResponse {
+  attempt_id: string;
+  quiz_name: string;
+  total_questions: number;
+  passing_marks: number;
+  total_marks: number;
+  duration_seconds: number;
+  questions: ExamQuestion[];
+}
+
+/** Response of POST /api/exam/submit. */
+export interface ExamSubmitResponse {
+  quiz_name: string;
+  candidate_name: string;
+  marks_obtained: number;
+  total_marks: number;
+  passing_marks: number;
+  passed: boolean;
+  correct_count: number;
+  total_questions: number;
+  submitted_at: string;
+}
+
+/** Non-empty options of a question, in order (index 0 = option 1). */
+export function questionOptions(q: Question): string[] {
+  return [q.option_1, q.option_2, q.option_3, q.option_4, q.option_5, q.option_6, q.option_7, q.option_8]
+    .map((o) => (o ?? "").trim())
+    .filter((o) => o !== "");
+}
+
+export const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];

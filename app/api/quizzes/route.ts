@@ -1,0 +1,106 @@
+import { NextRequest } from "next/server";
+import { supabase } from "@/lib/supabase";
+
+/** GET /api/quizzes — all quizzes with their live question counts. */
+export async function GET() {
+  const { data: quizzes, error } = await supabase
+    .from("quizzes")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) return Response.json({ error: error.message }, { status: 500 });
+
+  const { data: questions, error: qErr } = await supabase
+    .from("questions")
+    .select("quiz_id");
+  if (qErr) return Response.json({ error: qErr.message }, { status: 500 });
+
+  const counts = new Map<string, number>();
+  for (const q of questions ?? []) {
+    counts.set(q.quiz_id, (counts.get(q.quiz_id) ?? 0) + 1);
+  }
+
+  return Response.json({
+    quizzes: (quizzes ?? []).map((q) => ({
+      ...q,
+      question_count: counts.get(q.id) ?? 0,
+    })),
+  });
+}
+
+interface QuizBody {
+  id?: string;
+  quiz_name?: string;
+  total_questions?: number | string;
+  passing_marks?: number | string;
+}
+
+function parseQuizBody(body: QuizBody) {
+  const quiz_name = String(body.quiz_name ?? "").trim();
+  const total_questions = Number(body.total_questions);
+  const passing_marks = Number(body.passing_marks);
+
+  if (!quiz_name) return { error: "Quiz Name is required" } as const;
+  if (
+    !Number.isInteger(total_questions) ||
+    total_questions < 1 ||
+    total_questions > 500
+  )
+    return { error: "Total Questions must be a whole number between 1 and 500" } as const;
+  if (!Number.isInteger(passing_marks) || passing_marks < 0)
+    return { error: "Passing Marks must be zero or a positive whole number" } as const;
+  if (passing_marks > total_questions * 100)
+    return { error: "Passing Marks looks too high for this quiz" } as const;
+
+  return { quiz_name, total_questions, passing_marks } as const;
+}
+
+/** POST /api/quizzes — create a quiz. */
+export async function POST(req: NextRequest) {
+  const body = (await req.json()) as QuizBody;
+  const parsed = parseQuizBody(body);
+  if ("error" in parsed) return Response.json({ error: parsed.error }, { status: 400 });
+
+  const { data, error } = await supabase
+    .from("quizzes")
+    .insert({
+      quiz_name: parsed.quiz_name,
+      total_questions: parsed.total_questions,
+      passing_marks: parsed.passing_marks,
+    })
+    .select()
+    .single();
+  if (error) return Response.json({ error: error.message }, { status: 500 });
+  return Response.json({ quiz: { ...data, question_count: 0 } }, { status: 201 });
+}
+
+/** PUT /api/quizzes — update a quiz by id. */
+export async function PUT(req: NextRequest) {
+  const body = (await req.json()) as QuizBody;
+  if (!body.id) return Response.json({ error: "id is required" }, { status: 400 });
+
+  const parsed = parseQuizBody(body);
+  if ("error" in parsed) return Response.json({ error: parsed.error }, { status: 400 });
+
+  const { data, error } = await supabase
+    .from("quizzes")
+    .update({
+      quiz_name: parsed.quiz_name,
+      total_questions: parsed.total_questions,
+      passing_marks: parsed.passing_marks,
+    })
+    .eq("id", body.id)
+    .select()
+    .single();
+  if (error) return Response.json({ error: error.message }, { status: 500 });
+  return Response.json({ quiz: data });
+}
+
+/** DELETE /api/quizzes — delete a quiz (questions cascade; attempts keep their quiz_name). */
+export async function DELETE(req: NextRequest) {
+  const body = (await req.json()) as { id?: string };
+  if (!body.id) return Response.json({ error: "id is required" }, { status: 400 });
+
+  const { error } = await supabase.from("quizzes").delete().eq("id", body.id);
+  if (error) return Response.json({ error: error.message }, { status: 500 });
+  return Response.json({ deleted: true });
+}

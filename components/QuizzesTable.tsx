@@ -1,0 +1,143 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import QuizModal from "./QuizModal";
+import { Quiz } from "@/lib/types";
+
+/** Quizzes tab — manage the quiz library (name, total questions, passing marks). */
+export default function QuizzesTable({
+  refreshToken,
+  onChanged,
+}: {
+  refreshToken: number;
+  onChanged: () => void;
+}) {
+  const [rows, setRows] = useState<Quiz[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [modal, setModal] = useState<"add" | { edit: Quiz } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/quizzes");
+        const json = await res.json();
+        if (!cancelled) {
+          setRows(Array.isArray(json.quizzes) ? json.quizzes : []);
+          setLoading(false);
+        }
+      } catch {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshToken]);
+
+  async function handleDelete(quiz: Quiz) {
+    if (
+      !confirm(
+        `Delete quiz "${quiz.quiz_name}"?\n\nIts ${quiz.question_count ?? 0} question(s) will also be removed. Candidate result records are kept.`
+      )
+    )
+      return;
+    await fetch("/api/quizzes", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: quiz.id }),
+    });
+    onChanged();
+  }
+
+  return (
+    <div>
+      <div className="mb-3 flex items-center gap-2">
+        <span className="text-xs text-gray-500">
+          {rows.length} quiz{rows.length === 1 ? "" : "es"}
+        </span>
+        <button
+          onClick={() => setModal("add")}
+          className="ml-auto rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+        >
+          + Add Quiz
+        </button>
+      </div>
+
+      <div className="overflow-x-auto rounded border border-gray-200 bg-white">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
+              <th className="px-3 py-2">Quiz Name</th>
+              <th className="px-3 py-2">Total Number of Questions</th>
+              <th className="px-3 py-2">Passing Marks</th>
+              <th className="px-3 py-2">Questions in Bank</th>
+              <th className="px-3 py-2"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading && (
+              <tr>
+                <td colSpan={5} className="px-3 py-8 text-center text-sm text-gray-400">
+                  Loading…
+                </td>
+              </tr>
+            )}
+            {!loading && rows.length === 0 && (
+              <tr>
+                <td colSpan={5} className="px-3 py-8 text-center text-sm text-gray-400">
+                  No quizzes yet. Click &ldquo;Add Quiz&rdquo; to create one, then add questions in the
+                  Question Bank tab.
+                </td>
+              </tr>
+            )}
+            {!loading &&
+              rows.map((q) => {
+                const missing = q.total_questions - (q.question_count ?? 0);
+                return (
+                  <tr key={q.id} className="border-b border-gray-100 text-gray-700 hover:bg-gray-50">
+                    <td className="px-3 py-2 font-medium text-gray-900">{q.quiz_name}</td>
+                    <td className="px-3 py-2">{q.total_questions}</td>
+                    <td className="px-3 py-2">{q.passing_marks}</td>
+                    <td className="px-3 py-2">
+                      {q.question_count ?? 0}
+                      {missing > 0 && (
+                        <span className="ml-2 rounded bg-yellow-100 px-1.5 py-0.5 text-[11px] font-medium text-yellow-700">
+                          needs {missing} more
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <button
+                        onClick={() => setModal({ edit: q })}
+                        className="mr-3 text-xs font-medium text-blue-600 hover:underline"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleDelete(q)}
+                        className="text-xs font-medium text-red-600 hover:underline"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+          </tbody>
+        </table>
+      </div>
+
+      {modal && (
+        <QuizModal
+          initial={modal === "add" ? null : modal.edit}
+          onClose={() => setModal(null)}
+          onSaved={() => {
+            setModal(null);
+            onChanged();
+          }}
+        />
+      )}
+    </div>
+  );
+}

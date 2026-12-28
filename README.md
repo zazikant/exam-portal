@@ -1,0 +1,153 @@
+# Exam Portal — Online Examination System
+
+A Next.js 16 + TypeScript app with a **spreadsheet-style admin backend** for managing an online
+examination portal, backed by **Supabase** (PostgreSQL) and ready for one-click **Vercel**
+deployment from this GitHub repo.
+
+- **Admin backend** (`/`) — three tabs: **Candidates**, **Quizzes**, **Question Bank**
+- **Candidate portal** (`/exam`) — register, take a randomly-generated exam against the clock,
+  and see marks + pass/fail **immediately** after submitting
+- Every completed exam is recorded in the backend; the admin can search, delete and
+  **download all candidate records as CSV**
+
+## How it works
+
+### Database (Supabase, 3 tables)
+
+| Table | Purpose |
+| --- | --- |
+| `quizzes` | Quiz Name, Total Number of Questions, Passing Marks |
+| `questions` | Question, option_1…option_8 (up to 8 options), correct_option, Difficulty (Easy/Medium/Hard), Total Marks, Quiz Duration |
+| `attempts` | Candidate Name, Email, Phone, quiz, randomized question ids, answers, marks_obtained, total_marks, passed |
+
+### Exam flow (randomized per candidate)
+
+1. `POST /api/exam/start` — picks `total_questions` **random** questions from the quiz's bank
+   (fresh Fisher–Yates shuffle every attempt), creates an `attempts` row, and returns the
+   questions **without correct answers**. The exam timer = sum of the served questions'
+   `duration_minutes`.
+2. Candidate answers; the timer auto-submits at 0.
+3. `POST /api/exam/submit` — grades **server-side** (correct answers never reach the browser),
+   stores the result, and returns marks, pass/fail, and correct count — displayed instantly.
+
+### Admin tabs
+
+- **Candidates** — spreadsheet table (Name, Email, Phone, Quiz, Marks, Result, Date), free-text
+  search, delete, **CSV download**.
+- **Quizzes** — add/edit/delete quizzes (name, total questions, passing marks) + a
+  "needs N more questions" badge when the bank is short.
+- **Question Bank** — add/edit/delete questions (up to 8 options, difficulty, marks, duration),
+  filter by quiz, expandable options view, and **bulk CSV upload**.
+
+### API routes
+
+| Route | Methods | Purpose |
+| --- | --- | --- |
+| `/api/quizzes` | GET/POST/PUT/DELETE | Quiz CRUD (+ live question counts) |
+| `/api/questions` | GET/POST/PUT/DELETE | Question CRUD (supports up to 8 options) |
+| `/api/questions/bulk` | POST | CSV bulk upload of questions for a quiz |
+| `/api/results` | GET/DELETE | Candidate attempt records |
+| `/api/exam/start` | POST | Randomized exam generation |
+| `/api/exam/submit` | POST | Server-side scoring + result storage |
+
+## Setup
+
+### 1. Supabase project
+
+This repo targets the Supabase project **exam-portal**
+(`https://ctoiwytxfaoavjammkjw.supabase.co`). The schema is applied — see
+`.env.local` for the values used. For a fresh project, run the DDL below in the
+Supabase SQL Editor first (it creates the 3 tables, indexes and RLS policies,
+and seeds one sample quiz):
+
+<details>
+<summary>Schema DDL</summary>
+
+```sql
+create table public.quizzes (
+  id               uuid primary key default gen_random_uuid(),
+  quiz_name        text    not null,
+  total_questions  integer not null default 40 check (total_questions > 0),
+  passing_marks    integer not null default 20 check (passing_marks >= 0),
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now()
+);
+
+create table public.questions (
+  id               uuid primary key default gen_random_uuid(),
+  quiz_id          uuid not null references public.quizzes(id) on delete cascade,
+  question_text    text not null,
+  option_1         text not null,
+  option_2         text not null,
+  option_3 text, option_4 text, option_5 text, option_6 text, option_7 text, option_8 text,
+  correct_option   integer not null check (correct_option between 1 and 8),
+  difficulty       text not null default 'Medium' check (difficulty in ('Easy','Medium','Hard')),
+  total_marks      integer not null default 1 check (total_marks > 0),
+  duration_minutes integer not null default 1 check (duration_minutes > 0),
+  created_at       timestamptz not null default now()
+);
+
+create table public.attempts (
+  id             uuid primary key default gen_random_uuid(),
+  candidate_name text not null,
+  email          text not null,
+  phone          text,
+  quiz_id        uuid references public.quizzes(id) on delete set null,
+  quiz_name      text not null,
+  question_ids   jsonb not null default '[]',
+  answers        jsonb not null default '{}',
+  marks_obtained integer not null default 0,
+  total_marks    integer not null default 0,
+  passing_marks  integer not null default 0,
+  passed         boolean not null default false,
+  started_at     timestamptz not null default now(),
+  submitted_at   timestamptz
+);
+```
+</details>
+
+### 2. Environment variables
+
+Create `.env.local` (or set these in Vercel):
+
+```
+NEXT_PUBLIC_SUPABASE_URL=https://ctoiwytxfaoavjammkjw.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+
+# Recommended for production (server-side only):
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_...
+```
+
+**Security note:** in demo mode (publishable key only) the tables use permissive RLS
+policies so the app works out of the box. For a hardened deployment, set
+`SUPABASE_SERVICE_ROLE_KEY` (it bypasses RLS entirely) and optionally drop the
+`demo_all_*` policies so outsiders can't query the tables directly.
+
+### 3. Run locally
+
+```bash
+npm install
+npm run dev
+```
+
+- Admin backend: <http://localhost:3000>
+- Candidate portal: <http://localhost:3000/exam>
+
+## Deploy to Vercel
+
+1. Push this repo to GitHub.
+2. In Vercel: **Add New → Project → Import** the repo (framework auto-detects Next.js).
+3. Add the environment variables above (Project → Settings → Environment Variables).
+4. Deploy — every push to `main` redeploys automatically.
+
+## Question CSV format (bulk upload)
+
+Header (any order, case-insensitive):
+
+```
+question,option_1,option_2,option_3,option_4,option_5,option_6,option_7,option_8,correct_option,difficulty,total_marks,duration_minutes
+```
+
+- `correct_option` — number `1`–`8` or letter `A`–`H`
+- `difficulty` — `Easy` / `Medium` / `Hard` (default `Medium`)
+- `total_marks`, `duration_minutes` — default `1` each
