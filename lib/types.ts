@@ -20,6 +20,7 @@ export interface Quiz {
   total_questions: number;
   passing_percent: number;
   timer_mode: TimerMode;
+  is_default?: boolean; // served to candidates without an assignment
   question_count?: number;
   created_at?: string;
   updated_at?: string;

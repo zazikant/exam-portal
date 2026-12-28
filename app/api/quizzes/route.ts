@@ -97,6 +97,32 @@ export async function PUT(req: NextRequest) {
   return Response.json({ quiz: data });
 }
 
+/** PATCH /api/quizzes — {id, is_default} sets or clears the default quiz (max one). */
+export async function PATCH(req: NextRequest) {
+  const body = (await req.json()) as { id?: string; is_default?: boolean };
+  if (!body.id) return Response.json({ error: "id is required" }, { status: 400 });
+  if (typeof body.is_default !== "boolean")
+    return Response.json({ error: "is_default (boolean) is required" }, { status: 400 });
+
+  if (body.is_default) {
+    // Clear the current default first (partial unique index allows only one).
+    const { error: clearError } = await supabase
+      .from("quizzes")
+      .update({ is_default: false })
+      .eq("is_default", true);
+    if (clearError) return Response.json({ error: clearError.message }, { status: 500 });
+  }
+
+  const { data, error } = await supabase
+    .from("quizzes")
+    .update({ is_default: body.is_default })
+    .eq("id", body.id)
+    .select()
+    .single();
+  if (error) return Response.json({ error: error.message }, { status: 500 });
+  return Response.json({ quiz: data });
+}
+
 /** DELETE /api/quizzes — delete a quiz (questions cascade; attempts keep their quiz_name). */
 export async function DELETE(req: NextRequest) {
   const body = (await req.json()) as { id?: string };

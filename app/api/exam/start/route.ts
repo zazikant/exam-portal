@@ -5,9 +5,11 @@ import { supabase } from "@/lib/supabase";
  * POST /api/exam/start
  * Body: { candidate_name, email, phone, quiz_id? }
  *
- * The candidate UI does NOT pick a quiz — the quiz is resolved from the
- * admin's assignments for the email (earliest assigned quiz not yet
- * attempted). quiz_id may still be passed explicitly (admin/testing).
+ * The candidate UI does NOT pick a quiz — the quiz is resolved in order:
+ * 1. an explicit quiz_id (admin/testing),
+ * 2. the candidate's pending assignments (earliest assigned quiz not yet
+ *    attempted),
+ * 3. the admin-designated default quiz — so ANY candidate can register.
  *
  * Picks `total_questions` RANDOM questions from the quiz's bank (fresh shuffle
  * on every attempt), creates an attempt row, and returns the questions WITHOUT
@@ -32,7 +34,8 @@ export async function POST(req: NextRequest) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return Response.json({ error: "A valid Email is required" }, { status: 400 });
 
-  // Resolve the quiz: explicit id, or the candidate's pending assignment.
+  // Resolve the quiz: explicit id, pending assignment, or the default quiz —
+  // so ANY candidate can register, assignment or not.
   let quiz_id = explicit_quiz_id;
   let pending_after = 0;
 
@@ -54,17 +57,30 @@ export async function POST(req: NextRequest) {
     const done = new Set((submitted ?? []).map((a) => a.quiz_id));
     const pending = (assignments ?? []).filter((a) => !done.has(a.quiz_id));
 
-    if (pending.length === 0) {
-      return Response.json(
-        {
-          error:
-            "No quiz has been assigned to this email yet (or all assigned exams are already completed). Please contact the administrator.",
-        },
-        { status: 400 }
-      );
+    if (pending.length > 0) {
+      // Assigned exams come first, in assignment order.
+      quiz_id = pending[0].quiz_id;
+      pending_after = pending.length - 1;
+    } else {
+      // No pending assignment → the admin-designated default quiz.
+      const { data: def, error: dErr } = await supabase
+        .from("quizzes")
+        .select("id")
+        .eq("is_default", true)
+        .maybeSingle();
+      if (dErr) return Response.json({ error: dErr.message }, { status: 500 });
+      if (def) {
+        quiz_id = def.id;
+      } else {
+        return Response.json(
+          {
+            error:
+              "No quiz has been assigned to this email and no default quiz is configured. Please contact the administrator.",
+          },
+          { status: 400 }
+        );
+      }
     }
-    quiz_id = pending[0].quiz_id;
-    pending_after = pending.length - 1;
   }
 
   const { data: quiz, error: quizError } = await supabase

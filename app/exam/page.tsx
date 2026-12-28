@@ -182,9 +182,9 @@ export default function ExamPage() {
         <div className="mx-auto max-w-md rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
           <h2 className="mb-1 text-base font-semibold text-gray-800">Candidate Details</h2>
           <p className="mb-4 text-xs text-gray-500">
-            Enter your details — the exam assigned to your email by the administrator will start
-            automatically. Questions are randomized on every attempt, and you pass at the
-            quiz&apos;s passing percentage of the total marks.
+            Enter your details to begin. If quizzes have been assigned to your email they will
+            start automatically, one by one; otherwise you will be given the default quiz set by
+            the administrator. Questions are randomized on every attempt.
           </p>
           <div className="space-y-3">
             <label className="block">
