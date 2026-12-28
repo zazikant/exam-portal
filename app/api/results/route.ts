@@ -1,8 +1,10 @@
 import { NextRequest } from "next/server";
 import { supabase } from "@/lib/supabase";
+import { isAdminRequest, unauthorized } from "@/lib/adminAuth";
 
 /** GET /api/results — all candidate attempts, newest first. */
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const { data, error } = await supabase
     .from("attempts")
     .select("*")
@@ -13,6 +15,7 @@ export async function GET() {
 
 /** DELETE /api/results — {id} or {ids}. */
 export async function DELETE(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as { id?: string; ids?: string[] };
 
   if (body.ids?.length) {

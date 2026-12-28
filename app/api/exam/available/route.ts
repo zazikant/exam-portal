@@ -5,10 +5,10 @@ import { ExamCard } from "@/lib/types";
 /**
  * GET /api/exam/available?email=...
  *
- * The candidate's "my exams" screen: quiz cards for
- * - their pending + completed assignments (in assignment order), and
- * - the admin-designated default quiz (available to anyone),
- * with a live question count and completed status (marks of the latest attempt).
+ * The candidate's "my exams" screen: quiz cards for their pending +
+ * completed assignments (in assignment order), with a live question count
+ * and completed status (marks of the latest attempt). There is no default
+ * quiz — candidates only see what the admin assigned to their email.
  */
 export async function GET(req: NextRequest) {
   const email = new URL(req.url).searchParams.get("email")?.trim().toLowerCase() ?? "";
@@ -22,14 +22,6 @@ export async function GET(req: NextRequest) {
     .eq("email", email)
     .order("created_at", { ascending: true });
   if (aErr) return Response.json({ error: aErr.message }, { status: 500 });
-
-  // The default quiz (any candidate can take it).
-  const { data: defQuiz, error: dErr } = await supabase
-    .from("quizzes")
-    .select("id, quiz_name, total_questions, passing_percent, timer_mode")
-    .eq("is_default", true)
-    .maybeSingle();
-  if (dErr) return Response.json({ error: dErr.message }, { status: 500 });
 
   // Completed attempts for this email (latest per quiz wins).
   const { data: attempts, error: atErr } = await supabase
@@ -46,7 +38,6 @@ export async function GET(req: NextRequest) {
   // Live question counts for the candidate's quizzes (many-to-many links).
   const quizIds = new Set<string>();
   for (const a of assignments ?? []) if (a.quiz_id) quizIds.add(a.quiz_id);
-  if (defQuiz?.id) quizIds.add(defQuiz.id);
   const { data: questionRows, error: qErr } = quizIds.size
     ? await supabase.from("question_quizzes").select("quiz_id").in("quiz_id", Array.from(quizIds))
     : { data: [] as { quiz_id: string }[] | null, error: null };
@@ -54,7 +45,7 @@ export async function GET(req: NextRequest) {
   const counts = new Map<string, number>();
   for (const r of questionRows ?? []) counts.set(r.quiz_id, (counts.get(r.quiz_id) ?? 0) + 1);
 
-  // Build cards: assignments first (assignment order), then the default quiz.
+  // Build cards in assignment order.
   const cardMap = new Map<string, ExamCard>();
   const addCard = (
     quiz_id: string,
@@ -99,22 +90,10 @@ export async function GET(req: NextRequest) {
   for (const a of rows) {
     if (a.quizzes) addCard(a.quiz_id, a.quizzes, "assigned");
   }
-  if (defQuiz)
-    addCard(
-      defQuiz.id,
-      defQuiz as unknown as {
-        quiz_name: string | null;
-        total_questions: number | null;
-        passing_percent: number | null;
-        timer_mode: string | null;
-      },
-      "default"
-    );
 
-  // Pending cards first (assignments in order, then the default), completed last.
+  // Pending cards first (assignment order), completed last.
   const cards = Array.from(cardMap.values()).sort((a, b) => {
     if (a.status !== b.status) return a.status === "pending" ? -1 : 1;
-    if (a.source !== b.source) return a.source === "assigned" ? -1 : 1;
     return 0;
   });
 

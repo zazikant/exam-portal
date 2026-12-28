@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import AssignQuizModal from "./AssignQuizModal";
 import { Assignment, Quiz } from "@/lib/types";
 
 /**
- * Candidates tab — admin-assigned quizzes per candidate email.
- * The candidate portal has no quiz dropdown: candidates receive whatever
- * is assigned here, in assignment order, one pending exam at a time.
+ * Candidates tab — quiz assignments per candidate email. The candidate portal
+ * has no quiz dropdown: candidates see exactly what is assigned here.
  */
 export default function AssignmentsTable({
   refreshToken,
@@ -103,8 +103,9 @@ export default function AssignmentsTable({
             {!loading && filtered.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-3 py-6 text-center text-sm text-gray-400">
-                  No assignments yet. Click &ldquo;Assign Quiz&rdquo; to give a candidate their
-                  exam — candidates then just enter their details on the exam page.
+                  No assignments{q ? " match your search" : " yet"}. Click{" "}
+                  &ldquo;Assign Quiz&rdquo; (or use the candidates list above) to give a
+                  candidate their exam.
                 </td>
               </tr>
             )}
@@ -142,7 +143,7 @@ export default function AssignmentsTable({
       </div>
 
       {showModal && (
-        <AssignModal
+        <AssignQuizModal
           quizzes={quizzes}
           onClose={() => setShowModal(false)}
           onSaved={() => {
@@ -151,135 +152,6 @@ export default function AssignmentsTable({
           }}
         />
       )}
-    </div>
-  );
-}
-
-/** Assign one or more quizzes to a candidate email. */
-function AssignModal({
-  quizzes,
-  onClose,
-  onSaved,
-}: {
-  quizzes: Quiz[];
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [email, setEmail] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  function toggle(id: string) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
-  async function save() {
-    setSaving(true);
-    setError("");
-    try {
-      const res = await fetch("/api/assignments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, quiz_ids: Array.from(selected) }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(json?.error || `Save failed (HTTP ${res.status})`);
-        return;
-      }
-      onSaved();
-    } catch {
-      setError("Network error — please try again");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const inputCls =
-    "w-full rounded border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-black outline-none focus:border-blue-500";
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="flex max-h-[90vh] w-full max-w-md flex-col rounded-lg bg-white shadow-xl">
-        <div className="border-b border-gray-200 px-5 py-3 text-sm font-semibold text-gray-800">
-          Assign Quiz to Candidate
-        </div>
-        <div className="space-y-4 overflow-y-auto px-5 py-4">
-          <label className="block">
-            <span className="mb-1 block text-xs font-medium text-gray-600">Candidate Email</span>
-            <input
-              className={inputCls}
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="candidate@company.com"
-              autoFocus
-            />
-            <span className="mt-1 block text-[11px] text-gray-400">
-              The candidate enters this email on the exam page — their quiz starts automatically.
-            </span>
-          </label>
-
-          <div>
-            <span className="mb-1 block text-xs font-medium text-gray-600">
-              Quizzes to assign (multiple allowed)
-            </span>
-            <div className="max-h-64 space-y-1.5 overflow-y-auto rounded border border-gray-200 p-2">
-              {quizzes.map((z) => (
-                <label
-                  key={z.id}
-                  className={`flex cursor-pointer items-start gap-2 rounded border px-2.5 py-2 text-xs ${
-                    selected.has(z.id) ? "border-blue-500 bg-blue-50" : "border-gray-200"
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={selected.has(z.id)}
-                    onChange={() => toggle(z.id)}
-                  />
-                  <span>
-                    <strong className="block text-gray-900">{z.quiz_name}</strong>
-                    <span className="text-gray-500">
-                      {z.total_questions} questions · passing {z.passing_percent}% ·{" "}
-                      {z.timer_mode === "per_question" ? "timed per question" : "total time"}
-                      {(z.question_count ?? 0) === 0 && (
-                        <span className="ml-1 font-semibold text-red-500">· no questions yet</span>
-                      )}
-                    </span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </div>
-
-          {error && <p className="text-xs text-red-600">{error}</p>}
-        </div>
-        <div className="flex items-center justify-between gap-2 border-t border-gray-200 px-5 py-3">
-          <span className="text-[11px] text-gray-400">{selected.size} selected</span>
-          <div className="flex gap-2">
-            <button
-              onClick={onClose}
-              className="rounded border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={save}
-              disabled={saving || !email.trim() || selected.size === 0}
-              className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              {saving ? "Assigning…" : "Assign"}
-            </button>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }

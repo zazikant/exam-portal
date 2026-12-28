@@ -1,110 +1,33 @@
-"use client";
+import { Suspense } from "react";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import type { Metadata } from "next";
+import { ADMIN_COOKIE, verifySessionToken } from "@/lib/adminAuth";
+import AdminDashboard from "@/components/AdminDashboard";
 
-import { useState } from "react";
-import Link from "next/link";
-import AssignmentsTable from "@/components/AssignmentsTable";
-import ResultsTable from "@/components/ResultsTable";
-import QuizzesTable from "@/components/QuizzesTable";
-import QuestionsTable from "@/components/QuestionsTable";
-import SettingsModal from "@/components/SettingsModal";
+export const metadata: Metadata = {
+  title: "Exam Portal — Admin",
+};
 
-type TabKey = "candidates" | "quizzes" | "questions";
-
-const TABS: { key: TabKey; label: string }[] = [
-  { key: "candidates", label: "Candidates" },
-  { key: "quizzes", label: "Quizzes" },
-  { key: "questions", label: "Question Bank" },
-];
-
-export default function AdminHome() {
-  const [tab, setTab] = useState<TabKey>("candidates");
-  // Bumped after every mutation — triggers the active table to refetch.
-  const [dataVersion, setDataVersion] = useState(0);
-  const [showSettings, setShowSettings] = useState(false);
-
+function Loading() {
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">Exam Portal — Admin Backend</h1>
-          <p className="text-sm text-gray-500">
-            Manage candidates, quizzes and the question bank.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowSettings(true)}
-            className="rounded border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-            title="Global Easy / Medium / Hard seconds per question"
-          >
-            ⚙ Difficulty Timings
-          </button>
-          <Link
-            href="/exam"
-            className="rounded bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-700"
-          >
-            Candidate Portal →
-          </Link>
-        </div>
-      </header>
-
-      <nav className="mb-4 flex gap-1 border-b border-gray-200">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setTab(t.key)}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${
-              tab === t.key
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-gray-500 hover:text-gray-700"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </nav>
-
-      {tab === "candidates" && (
-        <div className="space-y-8">
-          <section>
-            <h2 className="mb-2 text-sm font-semibold text-gray-700">Quiz Assignments</h2>
-            <p className="mb-3 text-xs text-gray-500">
-              Assign quizzes to a candidate email — on the exam page the candidate just enters
-              their details and the next pending assigned quiz starts automatically.
-            </p>
-            <AssignmentsTable
-              refreshToken={dataVersion}
-              onChanged={() => setDataVersion((v) => v + 1)}
-            />
-          </section>
-          <section>
-            <h2 className="mb-2 text-sm font-semibold text-gray-700">Candidate Records</h2>
-            <ResultsTable
-              refreshToken={dataVersion}
-              onChanged={() => setDataVersion((v) => v + 1)}
-            />
-          </section>
-        </div>
-      )}
-      {tab === "quizzes" && (
-        <QuizzesTable
-          refreshToken={dataVersion}
-          onChanged={() => setDataVersion((v) => v + 1)}
-        />
-      )}
-      {tab === "questions" && (
-        <QuestionsTable
-          refreshToken={dataVersion}
-          onChanged={() => setDataVersion((v) => v + 1)}
-        />
-      )}
-
-      {showSettings && (
-        <SettingsModal
-          onClose={() => setShowSettings(false)}
-          onSaved={() => setShowSettings(false)}
-        />
-      )}
-    </main>
+    <div className="flex min-h-screen flex-1 items-center justify-center bg-white text-sm text-gray-400">
+      Loading…
+    </div>
   );
+}
+
+/** Server-side guard: only signed-in admins see the dashboard. */
+export default function AdminPage() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <AdminGuard />
+    </Suspense>
+  );
+}
+
+async function AdminGuard() {
+  const session = (await cookies()).get(ADMIN_COOKIE)?.value;
+  if (!verifySessionToken(session)) redirect("/login");
+  return <AdminDashboard />;
 }

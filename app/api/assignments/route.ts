@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { supabase } from "@/lib/supabase";
+import { isAdminRequest, unauthorized } from "@/lib/adminAuth";
 import { Assignment } from "@/lib/types";
 
 /**
@@ -11,6 +12,7 @@ import { Assignment } from "@/lib/types";
  * DELETE /api/assignments {id} | {email, quiz_id} | {email}
  */
 export async function GET(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const email = new URL(req.url).searchParams.get("email")?.trim().toLowerCase();
 
   let query = supabase
@@ -55,6 +57,7 @@ export async function GET(req: NextRequest) {
 
 /** POST — assign one or more quizzes to a candidate email. */
 export async function POST(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as { email?: string; quiz_ids?: string[] };
   const email = String(body.email ?? "").trim().toLowerCase();
   const quiz_ids = Array.isArray(body.quiz_ids) ? body.quiz_ids.filter(Boolean) : [];
@@ -79,6 +82,7 @@ export async function POST(req: NextRequest) {
 
 /** DELETE — {id} | {email, quiz_id} | {email}. */
 export async function DELETE(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as { id?: string; email?: string; quiz_id?: string };
   const email = body.email?.trim().toLowerCase();
 

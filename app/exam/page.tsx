@@ -207,6 +207,16 @@ export default function ExamPage() {
     }
   }
 
+  /** Log out — clear the candidate's session and return to the registration form. */
+  function logout() {
+    setName("");
+    setEmail("");
+    setPhone("");
+    setCards([]);
+    setResult(null);
+    setStep("register");
+  }
+
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
   const ss = String(secondsLeft % 60).padStart(2, "0");
   const answeredCount = Object.keys(answers).length;
@@ -231,9 +241,8 @@ export default function ExamPage() {
         <div className="mx-auto max-w-md rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
           <h2 className="mb-1 text-base font-semibold text-gray-800">Candidate Details</h2>
           <p className="mb-4 text-xs text-gray-500">
-            Enter your details to see the quizzes available to you — quizzes assigned to your
-            email, plus the administrator&apos;s default quiz. Questions are randomized on every
-            attempt.
+            Enter your details to see the quizzes assigned to your email. Questions are
+            randomized on every attempt.
           </p>
           <div className="space-y-3">
             <label className="block">
@@ -273,14 +282,14 @@ export default function ExamPage() {
             <div>
               <h2 className="text-base font-semibold text-gray-900">Hi {name.split(" ")[0]} 👋</h2>
               <p className="text-xs text-gray-500">
-                Your available quizzes — start whichever is pending.
+                Your assigned quizzes — start whichever is pending.
               </p>
             </div>
             <button
-              onClick={() => setStep("register")}
-              className="text-xs text-gray-500 hover:underline"
+              onClick={logout}
+              className="rounded border border-red-200 bg-red-50 px-4 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100"
             >
-              Not you? Change details
+              Log out
             </button>
           </div>
 
@@ -291,8 +300,7 @@ export default function ExamPage() {
           {!cardsLoading && cards.length === 0 && (
             <div className="rounded-lg border border-gray-200 bg-white p-10 text-center">
               <p className="text-sm text-gray-500">
-                No quizzes are available for your email yet, and no default quiz is configured.
-                Please contact the administrator.
+                No quizzes have been assigned to your email yet. Please contact the administrator.
               </p>
             </div>
           )}
@@ -311,11 +319,6 @@ export default function ExamPage() {
                   >
                     <div className="mb-1 flex items-start justify-between gap-2">
                       <h3 className="text-sm font-semibold text-gray-900">{card.quiz_name}</h3>
-                      {card.source === "default" && !completed && (
-                        <span className="shrink-0 rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700">
-                          Default
-                        </span>
-                      )}
                     </div>
                     <p className="mb-3 text-xs text-gray-500">
                       {card.total_questions} question{card.total_questions === 1 ? "" : "s"}{" "}

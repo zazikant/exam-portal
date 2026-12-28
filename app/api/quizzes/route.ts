@@ -1,8 +1,10 @@
 import { NextRequest } from "next/server";
 import { supabase } from "@/lib/supabase";
+import { isAdminRequest, unauthorized } from "@/lib/adminAuth";
 
 /** GET /api/quizzes — all quizzes with their live question counts (many-to-many). */
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const { data: quizzes, error } = await supabase
     .from("quizzes")
     .select("*")
@@ -58,6 +60,7 @@ function parseQuizBody(body: QuizBody) {
 
 /** POST /api/quizzes — create a quiz. */
 export async function POST(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as QuizBody;
   const parsed = parseQuizBody(body);
   if ("error" in parsed) return Response.json({ error: parsed.error }, { status: 400 });
@@ -79,6 +82,7 @@ export async function POST(req: NextRequest) {
 
 /** PUT /api/quizzes — update a quiz by id. */
 export async function PUT(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as QuizBody;
   if (!body.id) return Response.json({ error: "id is required" }, { status: 400 });
 
@@ -101,35 +105,10 @@ export async function PUT(req: NextRequest) {
   return Response.json({ quiz: data });
 }
 
-/** PATCH /api/quizzes — {id, is_default} sets or clears the default quiz (max one). */
-export async function PATCH(req: NextRequest) {
-  const body = (await req.json()) as { id?: string; is_default?: boolean };
-  if (!body.id) return Response.json({ error: "id is required" }, { status: 400 });
-  if (typeof body.is_default !== "boolean")
-    return Response.json({ error: "is_default (boolean) is required" }, { status: 400 });
-
-  if (body.is_default) {
-    // Clear the current default first (partial unique index allows only one).
-    const { error: clearError } = await supabase
-      .from("quizzes")
-      .update({ is_default: false })
-      .eq("is_default", true);
-    if (clearError) return Response.json({ error: clearError.message }, { status: 500 });
-  }
-
-  const { data, error } = await supabase
-    .from("quizzes")
-    .update({ is_default: body.is_default })
-    .eq("id", body.id)
-    .select()
-    .single();
-  if (error) return Response.json({ error: error.message }, { status: 500 });
-  return Response.json({ quiz: data });
-}
-
 /** DELETE /api/quizzes — delete a quiz. Questions that only belonged to this
  * quiz (no remaining memberships) are removed too; shared questions survive. */
 export async function DELETE(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as { id?: string };
   if (!body.id) return Response.json({ error: "id is required" }, { status: 400 });
 

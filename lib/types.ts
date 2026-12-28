@@ -29,7 +29,7 @@ export interface Quiz {
   passing_percent: number;
   timer_mode: TimerMode;
   select_random: boolean; // random subset per candidate vs first-N in bank order
-  is_default?: boolean; // served to candidates without an assignment
+  is_default?: boolean; // legacy — candidates only see assigned quizzes now
   question_count?: number;
   created_at?: string;
   updated_at?: string;

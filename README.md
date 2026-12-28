@@ -4,23 +4,36 @@ A Next.js 16 + TypeScript app with a **spreadsheet-style admin backend** for man
 examination portal, backed by **Supabase** (PostgreSQL) and ready for one-click **Vercel**
 deployment from this GitHub repo.
 
-- **Admin backend** (`/`) — three tabs: **Candidates**, **Quizzes**, **Question Bank**
-- **Candidate portal** (`/exam`) — register, take a randomly-generated exam against the clock,
-  and see marks + pass/fail **immediately** after submitting
+- **Admin backend** (`/`) — sign-in required; three tabs: **Candidates**, **Quizzes**,
+  **Question Bank**
+- **Candidate portal** (`/exam`) — candidates enter their details, see the quizzes **assigned
+  to their email** as cards, take a randomly-generated exam against the clock, and see marks +
+  pass/fail **immediately** after submitting
 - Every completed exam is recorded in the backend; the admin can search, delete and
-  **download all candidate records as CSV**
+  **download all candidate records as CSV** (plus per-candidate result history)
 - **Light color scheme** throughout (no dark mode)
+
+## Admin login
+
+The admin backend requires sign-in (`/login`). Default credentials:
+
+- **Email:** `shashikant.zarekar@gemengserv.com`
+- **Password:** `Shashi@123`
+
+Override via the `ADMIN_EMAIL` / `ADMIN_PASSWORD` environment variables (Vercel →
+Settings → Environment Variables). Sessions are HttpOnly signed cookies (7 days).
 
 ## How it works
 
-### Database (Supabase, 6 tables)
+### Database (Supabase, 7 tables)
 
 | Table | Purpose |
 | --- | --- |
-| `quizzes` | Quiz Name, **Questions per Exam** (how many to take from the bank), **Questions in Bank** (the pool), **Select Random Questions**, **Passing Percentage**, **Timing Mode**, **★ Default flag** |
+| `quizzes` | Quiz Name, **Questions per Exam** (how many to take from the bank), **Questions in Bank** (the pool), **Select Random Questions**, **Passing Percentage**, **Timing Mode** |
 | `questions` | Question, option_1…option_8 (up to 8 options), correct_option, Difficulty (Easy/Medium/Hard), Total Marks |
 | `question_quizzes` | Many-to-many — **the same question can live in multiple quizzes** |
-| `assignments` | Admin-assigned quizzes per candidate email (drives the candidate portal — no quiz dropdown) |
+| `candidates` | Admin-managed candidate directory: name, email, phone (auto-created on first exam) |
+| `assignments` | Admin-assigned quizzes per candidate email (drives the candidate portal — no quiz dropdown, no default quiz) |
 | `app_settings` | Global difficulty timings: seconds per question for Easy / Medium / Hard |
 | `attempts` | Candidate Name, Email, Phone, quiz, served question ids, answers, marks_obtained, total_marks, passing threshold snapshot, passed |
 
@@ -45,20 +58,20 @@ The admin sets **seconds per question** for Easy / Medium / Hard in the
 its difficulty — used for the per-question countdown (per-question mode) and
 summed for the whole-exam timer (total mode).
 
-### Candidate flow (quiz cards, no dropdown)
+### Candidate flow (quiz cards, no dropdown, no default quiz)
 
-1. The admin assigns one or more quizzes to a candidate email in the
-   **Candidates → Quiz Assignments** section (multiple quizzes per email are allowed),
-   and/or designates a **default quiz** in the Quizzes tab (★ Make Default).
+1. The admin adds candidates (name, email, phone) in the **Candidates** tab and assigns
+   one or more quizzes to a candidate email (**multiple quizzes per email allowed**).
+   There is **no default quiz** — candidates only see what is explicitly assigned.
 2. The candidate opens `/exam`, enters name / email / phone — **no quiz dropdown** —
-   and is shown **quiz cards** ("View My Exams"): their pending assignments (in
-   assignment order) plus the default quiz, so **any candidate can register**.
-   Completed exams show their marks and a PASSED/FAILED badge; pending cards have a
-   **Start Exam** button. A quiz with no questions shows "Not ready yet".
+   and is shown **quiz cards** ("View My Exams"): their assignments (in assignment
+   order). Pending cards have a **Start Exam** button; completed cards show marks and
+   a PASSED/FAILED badge. Quizzes with no questions show "Not ready yet".
 3. The chosen `quiz_id` is **validated server-side** — a candidate can only start a
-   quiz that is a pending assignment for their email or the default quiz.
-4. After submitting, the result screen links back to the (refreshed) exam list.
-   If nothing is available at all, the candidate sees a clear message.
+   quiz that is a pending assignment for their email (403 otherwise).
+4. After submitting, the result screen links back to the (refreshed) exam list, and a
+   **Log out** button clears the candidate's details and returns to the form.
+   Candidates with no assignment see a clear "contact the administrator" message.
 
 ### Passing percentage
 
@@ -76,9 +89,9 @@ and snapshotted onto the attempt, so results stay stable even if the quiz is edi
 ### Exam flow (randomized per candidate)
 
 1. `GET /api/exam/available?email=` — the candidate's quiz cards (pending +
-   completed assignments + the default quiz, with status and marks).
-2. `POST /api/exam/start` — validates the chosen quiz (pending assignment or
-   default), selects `total_questions` questions from the bank (random subset
+   completed assignments, with status and marks).
+2. `POST /api/exam/start` — validates the chosen quiz (must be a pending
+   assignment for the email), selects `total_questions` questions from the bank (random subset
    per attempt, or first-N in bank order when "Select Random Questions" is
    off), times each question by the global difficulty settings, creates an
    `attempts` row, and returns the questions **without correct answers**.
@@ -89,7 +102,10 @@ and snapshotted onto the attempt, so results stay stable even if the quiz is edi
 
 ### Admin tabs
 
-- **Candidates** — two sections:
+- **Candidates** — three sections:
+  - *Candidates*: the directory — add / edit / delete candidates (name, email,
+    phone) with search and a per-row "Assign Quiz" shortcut. Candidates are also
+    created/updated automatically when they start an exam.
   - *Quiz Assignments*: assign quizzes (multiple allowed) to a candidate email;
     table with search, pending/completed status and unassign.
   - *Candidate Records*: spreadsheet table (Name, Email, Phone, Quiz, Marks,
@@ -107,13 +123,13 @@ and snapshotted onto the attempt, so results stay stable even if the quiz is edi
 
 | Route | Methods | Purpose |
 | --- | --- | --- |
-| `/api/quizzes` | GET/POST/PUT/PATCH/DELETE | Quiz CRUD (+ live question counts, PATCH sets/clears the default) |
+| `/api/quizzes` | GET/POST/PUT/DELETE | Quiz CRUD (+ live question counts) — admin session required |
 | `/api/questions` | GET/POST/PUT/DELETE | Question CRUD (up to 8 options, multi-quiz links) |
 | `/api/questions/bulk` | POST | CSV bulk upload of questions for a quiz |
 | `/api/assignments` | GET/POST/DELETE | Assign quizzes to candidate emails |
 | `/api/settings` | GET/PUT | Global Easy / Medium / Hard seconds |
 | `/api/results` | GET/DELETE | Candidate attempt records |
-| `/api/exam/available` | GET | The candidate's quiz cards (assignments + default, with status) |
+| `/api/exam/available` | GET | The candidate's quiz cards (their assignments, with status) |
 | `/api/exam/start` | POST | Exam generation (quiz availability validated) |
 | `/api/exam/submit` | POST | Server-side scoring + result storage |
 

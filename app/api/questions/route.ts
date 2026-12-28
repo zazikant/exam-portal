@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { supabase } from "@/lib/supabase";
+import { isAdminRequest, unauthorized } from "@/lib/adminAuth";
 import { Difficulty, Question } from "@/lib/types";
 
 /** Merge quiz links (many-to-many) into the question rows. */
@@ -35,7 +36,8 @@ async function attachQuizLinks(questions: Record<string, unknown>[]): Promise<Qu
 }
 
 /** GET /api/questions — all questions with their quiz memberships. */
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const { data, error } = await supabase
     .from("questions")
     .select("*")
@@ -133,6 +135,7 @@ async function replaceLinks(questionId: string, quizIds: string[]) {
 
 /** POST /api/questions — add a question (linked to one or more quizzes). */
 export async function POST(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as QuestionBody;
   const parsed = parseQuestionBody(body);
   if ("error" in parsed) return Response.json({ error: parsed.error }, { status: 400 });
@@ -154,6 +157,7 @@ export async function POST(req: NextRequest) {
 
 /** PUT /api/questions — update a question by id (re-links its quizzes). */
 export async function PUT(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as QuestionBody;
   if (!body.id) return Response.json({ error: "id is required" }, { status: 400 });
 
@@ -178,6 +182,7 @@ export async function PUT(req: NextRequest) {
 
 /** DELETE /api/questions — {id} | {ids} | {quiz_id}. */
 export async function DELETE(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as { id?: string; ids?: string[]; quiz_id?: string };
 
   if (body.quiz_id) {

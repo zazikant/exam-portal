@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { supabase } from "@/lib/supabase";
+import { isAdminRequest, unauthorized } from "@/lib/adminAuth";
 import { parseCsv } from "@/lib/csv";
 import { Difficulty } from "@/lib/types";
 
@@ -16,6 +17,7 @@ import { Difficulty } from "@/lib/types";
  * Question timing comes from the global Easy/Medium/Hard seconds settings.
  */
 export async function POST(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as { quiz_id?: string; csv?: string };
   const quiz_id = String(body.quiz_id ?? "").trim();
   const csv = String(body.csv ?? "");

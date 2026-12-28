@@ -1,9 +1,11 @@
 import { NextRequest } from "next/server";
 import { supabase } from "@/lib/supabase";
+import { isAdminRequest, unauthorized } from "@/lib/adminAuth";
 import { AppSettings } from "@/lib/types";
 
 /** GET /api/settings — global difficulty timings (seconds per question). */
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const { data, error } = await supabase.from("app_settings").select("*").eq("id", 1).maybeSingle();
   if (error) return Response.json({ error: error.message }, { status: 500 });
   if (!data) return Response.json({ error: "Settings row missing" }, { status: 500 });
@@ -12,6 +14,7 @@ export async function GET() {
 
 /** PUT /api/settings — update Easy / Medium / Hard seconds. */
 export async function PUT(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as Partial<AppSettings>;
 
   const fields = [

@@ -54,15 +54,6 @@ export default function QuizzesTable({
     onChanged();
   }
 
-  async function toggleDefault(quiz: Quiz) {
-    await fetch("/api/quizzes", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: quiz.id, is_default: !quiz.is_default }),
-    });
-    onChanged();
-  }
-
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -84,7 +75,7 @@ export default function QuizzesTable({
       </div>
 
       <p className="mb-3 text-[11px] text-gray-400">
-        ★ The default quiz is served to candidates who register without an assigned quiz.
+        Candidates only see quizzes explicitly assigned to their email (see the Candidates tab).
       </p>
 
       <div className="overflow-x-auto rounded border border-gray-200 bg-white">
@@ -121,14 +112,7 @@ export default function QuizzesTable({
                 const missing = q.total_questions - (q.question_count ?? 0);
                 return (
                   <tr key={q.id} className="border-b border-gray-100 text-gray-700 hover:bg-gray-50">
-                    <td className="px-3 py-2 font-medium text-gray-900">
-                      {q.quiz_name}
-                      {q.is_default && (
-                        <span className="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700">
-                          ★ Default
-                        </span>
-                      )}
-                    </td>
+                    <td className="px-3 py-2 font-medium text-gray-900">{q.quiz_name}</td>
                     <td className="px-3 py-2">
                       {q.question_count ?? 0}
                       {missing > 0 && (
@@ -171,14 +155,6 @@ export default function QuizzesTable({
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-right">
-                      <button
-                        onClick={() => toggleDefault(q)}
-                        className={`mr-3 text-xs font-medium hover:underline ${
-                          q.is_default ? "text-blue-600" : "text-gray-500"
-                        }`}
-                      >
-                        {q.is_default ? "★ Remove Default" : "☆ Make Default"}
-                      </button>
                       <button
                         onClick={() => setModal({ edit: q })}
                         className="mr-3 text-xs font-medium text-blue-600 hover:underline"

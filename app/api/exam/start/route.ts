@@ -5,10 +5,10 @@ import { supabase } from "@/lib/supabase";
  * POST /api/exam/start
  * Body: { candidate_name, email, phone, quiz_id? }
  *
- * The candidate picks a quiz from their "my exams" cards (pending assignments
- * + the default quiz), and the chosen quiz_id is validated server-side:
- * it must be a pending assignment for this email or the admin-designated
- * default quiz. Without a quiz_id the server auto-resolves in that same order.
+ * The candidate picks a quiz from their "my exams" cards (their pending
+ * assignments), and the chosen quiz_id is validated server-side: it must be a
+ * pending assignment for this email. Without a quiz_id the server auto-resolves
+ * the first pending assignment. Candidates with no assignment get a clear error.
  *
  * Picks `total_questions` RANDOM questions from the quiz's bank (fresh shuffle
  * on every attempt), creates an attempt row, and returns the questions WITHOUT
@@ -63,22 +63,13 @@ export async function POST(req: NextRequest) {
       // Assigned exams come first, in assignment order.
       quiz_id = pending[0].quiz_id;
     } else {
-      // No pending assignment → the admin-designated default quiz.
-      const { data: def, error: dErr } = await supabase
-        .from("quizzes")
-        .select("id")
-        .eq("is_default", true)
-        .maybeSingle();
-      if (dErr) return Response.json({ error: dErr.message }, { status: 500 });
-      if (!def)
-        return Response.json(
-          {
-            error:
-              "No quiz has been assigned to this email and no default quiz is configured. Please contact the administrator.",
-          },
-          { status: 400 }
-        );
-      quiz_id = def.id;
+      return Response.json(
+        {
+          error:
+            "No quiz has been assigned to this email yet. Please contact the administrator.",
+        },
+        { status: 400 }
+      );
     }
   }
 
@@ -92,13 +83,20 @@ export async function POST(req: NextRequest) {
   if (quizError) return Response.json({ error: quizError.message }, { status: 500 });
   if (!quiz) return Response.json({ error: "Quiz not found" }, { status: 404 });
 
-  // The requested quiz must be available to this candidate.
-  if (candidate_quiz_id && !quiz.is_default && !fromAssignment(quiz_id)) {
+  // The requested quiz must be an assigned (pending) quiz for this email.
+  if (candidate_quiz_id && !fromAssignment(quiz_id)) {
     return Response.json(
       { error: "This quiz is not available for your email. Please pick one from your exam list." },
       { status: 403 }
     );
   }
+
+  // Keep the admin's candidate directory in sync with real exam-takers
+  // (non-fatal — an exam never blocks on this).
+  const { error: candErr } = await supabase
+    .from("candidates")
+    .upsert({ name: candidate_name, email, phone: phone || null }, { onConflict: "email" });
+  if (candErr) console.error("Candidate upsert failed:", candErr.message);
 
   // Questions for this quiz via the many-to-many link table.
   const { data: links, error: lError } = await supabase
