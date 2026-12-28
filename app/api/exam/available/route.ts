@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
   // Pending + completed assignments for this email (quizzes cascade-delete with the assignment).
   const { data: assignments, error: aErr } = await supabase
     .from("assignments")
-    .select("quiz_id, quizzes(quiz_name, total_questions, passing_percent, timer_mode)")
+    .select("quiz_id, allow_retake, quizzes(quiz_name, total_questions, passing_percent, timer_mode)")
     .eq("email", email)
     .order("created_at", { ascending: true });
   if (aErr) return Response.json({ error: aErr.message }, { status: 500 });
@@ -45,7 +45,9 @@ export async function GET(req: NextRequest) {
   const counts = new Map<string, number>();
   for (const r of questionRows ?? []) counts.set(r.quiz_id, (counts.get(r.quiz_id) ?? 0) + 1);
 
-  // Build cards in assignment order.
+  // Build cards in assignment order. A completed assignment marked eligible
+  // for retake by the admin shows as pending again (earlier attempts remain
+  // in the candidate records).
   const cardMap = new Map<string, ExamCard>();
   const addCard = (
     quiz_id: string,
@@ -55,10 +57,12 @@ export async function GET(req: NextRequest) {
       passing_percent: number | null;
       timer_mode: string | null;
     },
-    source: "assigned" | "default"
+    source: "assigned" | "default",
+    allow_retake = false
   ) => {
     if (cardMap.has(quiz_id)) return;
     const done = completed.get(quiz_id);
+    const isCompleted = Boolean(done) && !allow_retake;
     cardMap.set(quiz_id, {
       quiz_id,
       quiz_name: quiz.quiz_name ?? "(deleted quiz)",
@@ -67,7 +71,7 @@ export async function GET(req: NextRequest) {
       timer_mode: (quiz.timer_mode === "per_question" ? "per_question" : "total") as ExamCard["timer_mode"],
       question_count: counts.get(quiz_id) ?? 0,
       source,
-      status: done ? "completed" : "pending",
+      status: isCompleted ? "completed" : "pending",
       ...(done
         ? {
             marks_obtained: done.marks_obtained,
@@ -80,6 +84,7 @@ export async function GET(req: NextRequest) {
 
   const rows = (assignments ?? []) as unknown as Array<{
     quiz_id: string;
+    allow_retake: boolean;
     quizzes: {
       quiz_name: string | null;
       total_questions: number | null;
@@ -88,7 +93,7 @@ export async function GET(req: NextRequest) {
     } | null;
   }>;
   for (const a of rows) {
-    if (a.quizzes) addCard(a.quiz_id, a.quizzes, "assigned");
+    if (a.quizzes) addCard(a.quiz_id, a.quizzes, "assigned", Boolean(a.allow_retake));
   }
 
   // Pending cards first (assignment order), completed last.

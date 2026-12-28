@@ -55,6 +55,16 @@ export default function AssignmentsTable({
     onChanged();
   }
 
+  /** Toggle retake eligibility (for completed assignments). */
+  async function toggleRetake(row: Assignment) {
+    await fetch("/api/assignments", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: row.id, allow_retake: !row.allow_retake }),
+    });
+    onChanged();
+  }
+
   const q = search.trim().toLowerCase();
   const filtered = q ? rows.filter((r) => r.email.includes(q)) : rows;
   const pendingCount = rows.filter((r) => !r.completed).length;
@@ -124,11 +134,31 @@ export default function AssignmentsTable({
                     >
                       {r.completed ? "COMPLETED" : "PENDING"}
                     </span>
+                    {r.allow_retake && (
+                      <span className="ml-1 rounded bg-purple-100 px-1.5 py-0.5 text-[11px] font-semibold text-purple-700">
+                        ↻ RETAKE
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-xs text-gray-500">
                     {new Date(r.created_at).toLocaleString()}
                   </td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="whitespace-nowrap px-3 py-2 text-right">
+                    {r.completed && (
+                      <button
+                        onClick={() => toggleRetake(r)}
+                        className={`mr-3 text-xs font-medium hover:underline ${
+                          r.allow_retake ? "text-purple-600" : "text-gray-600"
+                        }`}
+                        title={
+                          r.allow_retake
+                            ? "Candidate can take this again — click to disable"
+                            : "Mark this quiz as eligible to retake for this candidate"
+                        }
+                      >
+                        {r.allow_retake ? "↻ Retake Enabled" : "↻ Allow Retake"}
+                      </button>
+                    )}
                     <button
                       onClick={() => handleDelete(r)}
                       className="text-xs font-medium text-red-600 hover:underline"

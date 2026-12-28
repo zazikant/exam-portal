@@ -29,6 +29,7 @@ export async function GET(req: NextRequest) {
     id: string;
     email: string;
     quiz_id: string;
+    allow_retake: boolean;
     created_at: string;
     quizzes: { quiz_name: string; total_questions: number; timer_mode: string } | null;
   }>;
@@ -49,6 +50,7 @@ export async function GET(req: NextRequest) {
     total_questions: r.quizzes?.total_questions ?? 0,
     timer_mode: (r.quizzes?.timer_mode ?? "total") as Assignment["timer_mode"],
     completed: done.has(`${r.email}|${r.quiz_id}`),
+    allow_retake: Boolean(r.allow_retake),
     created_at: r.created_at,
   }));
 
@@ -70,14 +72,51 @@ export async function POST(req: NextRequest) {
 
   const inserts = quiz_ids.map((quiz_id) => ({ email, quiz_id }));
 
-  // Duplicates (email, quiz_id) are ignored — re-assigning is a no-op.
+  // Duplicates (email, quiz_id) are ignored — re-assigning is a no-op…
   const { data, error } = await supabase
     .from("assignments")
     .upsert(inserts, { ignoreDuplicates: true, onConflict: "email,quiz_id" })
     .select();
   if (error) return Response.json({ error: error.message }, { status: 500 });
 
-  return Response.json({ assigned: data?.length ?? 0 }, { status: 201 });
+  // …BUT if the candidate already completed any of these quizzes, re-assigning
+  // marks them eligible to retake it (earlier attempts stay in the records).
+  const { data: completed, error: cErr } = await supabase
+    .from("attempts")
+    .select("quiz_id")
+    .eq("email", email)
+    .not("submitted_at", "is", null)
+    .in("quiz_id", quiz_ids);
+  if (cErr) return Response.json({ error: cErr.message }, { status: 500 });
+  const completedIds = Array.from(new Set((completed ?? []).map((a) => a.quiz_id)));
+  if (completedIds.length > 0) {
+    const { error: rErr } = await supabase
+      .from("assignments")
+      .update({ allow_retake: true })
+      .eq("email", email)
+      .in("quiz_id", completedIds);
+    if (rErr) return Response.json({ error: rErr.message }, { status: 500 });
+  }
+
+  return Response.json({ assigned: data?.length ?? 0, retake_enabled: completedIds.length }, { status: 201 });
+}
+
+/** PATCH /api/assignments — {id, allow_retake} toggles retake eligibility. */
+export async function PATCH(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
+  const body = (await req.json()) as { id?: string; allow_retake?: boolean };
+  if (!body.id) return Response.json({ error: "id is required" }, { status: 400 });
+  if (typeof body.allow_retake !== "boolean")
+    return Response.json({ error: "allow_retake (boolean) is required" }, { status: 400 });
+
+  const { data, error } = await supabase
+    .from("assignments")
+    .update({ allow_retake: body.allow_retake })
+    .eq("id", body.id)
+    .select()
+    .single();
+  if (error) return Response.json({ error: error.message }, { status: 500 });
+  return Response.json({ assignment: data });
 }
 
 /** DELETE — {id} | {email, quiz_id} | {email}. */

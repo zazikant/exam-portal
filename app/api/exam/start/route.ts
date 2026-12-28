@@ -52,9 +52,10 @@ export async function POST(req: NextRequest) {
   let quiz_id: string = candidate_quiz_id;
   let pending_after = 0;
 
+  // Pending + completed assignments for this email (quizzes cascade-delete with the assignment).
   const { data: assignments, error: aErr } = await supabase
     .from("assignments")
-    .select("quiz_id, created_at")
+    .select("quiz_id, created_at, allow_retake")
     .eq("email", email)
     .order("created_at", { ascending: true });
   if (aErr) return Response.json({ error: aErr.message }, { status: 500 });
@@ -67,7 +68,11 @@ export async function POST(req: NextRequest) {
   if (sErr) return Response.json({ error: sErr.message }, { status: 500 });
 
   const done = new Set((submitted ?? []).map((a) => a.quiz_id));
-  const pending = (assignments ?? []).filter((a) => !done.has(a.quiz_id));
+  // Available = not yet attempted, OR admin-enabled retake.
+  const available = (assignments ?? []).filter(
+    (a) => !done.has(a.quiz_id) || Boolean(a.allow_retake)
+  );
+  const pending = available;
   const fromAssignment = (id: string) => pending.some((p) => p.quiz_id === id);
 
   if (!quiz_id) {

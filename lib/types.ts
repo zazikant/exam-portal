@@ -64,6 +64,7 @@ export interface Assignment {
   total_questions: number;
   timer_mode: TimerMode;
   completed: boolean; // has a submitted attempt for this email + quiz
+  allow_retake: boolean; // admin marked it eligible for retaking
   created_at: string;
 }
 

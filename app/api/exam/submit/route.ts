@@ -83,6 +83,16 @@ export async function POST(req: NextRequest) {
     .single();
   if (updateError) return Response.json({ error: updateError.message }, { status: 500 });
 
+  // The enabled retake is now used up — the assignment shows completed again
+  // (with this latest attempt in the candidate records).
+  if (attempt.quiz_id) {
+    await supabase
+      .from("assignments")
+      .update({ allow_retake: false })
+      .eq("email", attempt.email)
+      .eq("quiz_id", attempt.quiz_id);
+  }
+
   return Response.json(buildResult(updated, cleanAnswers, correct_count, questionIds.length));
 }
 

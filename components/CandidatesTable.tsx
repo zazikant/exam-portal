@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AssignQuizModal from "./AssignQuizModal";
 import { Quiz } from "@/lib/types";
 
@@ -28,9 +28,9 @@ export default function CandidatesTable({
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [modal, setModal] = useState<"add" | { edit: Candidate } | { assign: Candidate } | null>(
-    null
-  );
+  const [modal, setModal] = useState<
+    "add" | "upload" | { edit: Candidate } | { assign: Candidate } | null
+  >(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -97,12 +97,20 @@ export default function CandidatesTable({
         <span className="text-xs text-gray-500">
           {filtered.length} candidate{filtered.length === 1 ? "" : "s"}
         </span>
-        <button
-          onClick={() => setModal("add")}
-          className="ml-auto rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
-        >
-          + Add Candidate
-        </button>
+        <div className="ml-auto flex gap-2">
+          <button
+            onClick={() => setModal("upload")}
+            className="rounded bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700"
+          >
+            ⬆ Upload CSV
+          </button>
+          <button
+            onClick={() => setModal("add")}
+            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+          >
+            + Add Candidate
+          </button>
+        </div>
       </div>
 
       <div className="overflow-x-auto rounded border border-gray-200 bg-white">
@@ -168,6 +176,15 @@ export default function CandidatesTable({
         </table>
       </div>
 
+      {modal === "upload" && (
+        <CandidatesUploadModal
+          onClose={() => setModal(null)}
+          onUploaded={() => {
+            setModal(null);
+            onChanged();
+          }}
+        />
+      )}
       {modal === "add" && (
         <CandidateModal
           initial={null}
@@ -290,6 +307,156 @@ function CandidateModal({
             className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {saving ? "Saving…" : "Save Candidate"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const CANDIDATE_CSV_TEMPLATE = "name,email,phone\nShashikant Zarekar,shashikant@example.com,9876543210";
+
+/** Bulk-upload candidates from pasted CSV or a CSV file — upsert by email. */
+function CandidatesUploadModal({
+  onClose,
+  onUploaded,
+}: {
+  onClose: () => void;
+  onUploaded: () => void;
+}) {
+  const [csv, setCsv] = useState("");
+  const [fileName, setFileName] = useState("");
+  const [error, setError] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [result, setResult] = useState<{
+    inserted: number;
+    updated: number;
+    skipped: number;
+    total_parsed: number;
+    errors: { row: number; reason: string }[];
+  } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => setCsv(String(reader.result ?? ""));
+    reader.readAsText(file);
+  }
+
+  async function upload() {
+    setUploading(true);
+    setError("");
+    try {
+      const res = await fetch("/api/candidates/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csv }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(json?.error || `Upload failed (HTTP ${res.status})`);
+        return;
+      }
+      setResult(json);
+      onUploaded();
+    } catch {
+      setError("Network error — please try again");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  const inputCls =
+    "w-full rounded border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-black outline-none focus:border-blue-500";
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-lg bg-white shadow-xl">
+        <div className="border-b border-gray-200 px-5 py-3 text-sm font-semibold text-gray-800">
+          Upload Candidates (CSV)
+        </div>
+        <div className="space-y-4 overflow-y-auto px-5 py-4">
+          <div>
+            <span className="mb-1 block text-xs font-medium text-gray-600">CSV file</span>
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".csv,text/csv"
+                onChange={onFile}
+                className="text-xs text-gray-600"
+              />
+              {fileName && <span className="truncate text-xs text-gray-500">{fileName}</span>}
+            </div>
+          </div>
+
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-gray-600">
+              …or paste CSV content
+            </span>
+            <textarea
+              className={`${inputCls} font-mono text-xs`}
+              rows={8}
+              value={csv}
+              onChange={(e) => setCsv(e.target.value)}
+              placeholder={CANDIDATE_CSV_TEMPLATE}
+            />
+          </label>
+
+          <details className="rounded border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">
+            <summary className="cursor-pointer font-medium">Expected CSV format</summary>
+            <p className="mt-2">
+              Header (any order, case-insensitive):{" "}
+              <code className="font-mono">name, email, phone</code>
+            </p>
+            <ul className="mt-1 list-inside list-disc space-y-0.5">
+              <li>Upsert by email — new emails are inserted, existing ones updated</li>
+              <li>The latest uploaded values win; a blank phone keeps the existing one</li>
+              <li>Same email twice in the file? The later row wins</li>
+            </ul>
+            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-gray-500">
+              {CANDIDATE_CSV_TEMPLATE}
+            </pre>
+          </details>
+
+          {error && <p className="text-xs text-red-600">{error}</p>}
+
+          {result && (
+            <div className="rounded border border-gray-200 bg-gray-50 px-3 py-2 text-xs">
+              <p className="font-medium text-gray-700">
+                ✅ Inserted {result.inserted} · Updated {result.updated}
+                {result.skipped > 0 && ` · Skipped ${result.skipped}`} (of {result.total_parsed}{" "}
+                parsed)
+              </p>
+              {result.errors.length > 0 && (
+                <ul className="mt-1 max-h-32 list-inside list-disc space-y-0.5 overflow-y-auto text-red-600">
+                  {result.errors.map((e, i) => (
+                    <li key={i}>
+                      {e.row ? `Row ${e.row}: ` : ""}
+                      {e.reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-3">
+          <button
+            onClick={onClose}
+            className="rounded border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+          >
+            Close
+          </button>
+          <button
+            onClick={upload}
+            disabled={uploading || !csv.trim() || Boolean(result)}
+            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {uploading ? "Uploading…" : "Upload"}
           </button>
         </div>
       </div>

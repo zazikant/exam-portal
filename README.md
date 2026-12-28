@@ -107,10 +107,16 @@ and snapshotted onto the attempt, so results stay stable even if the quiz is edi
 
 - **Candidates** — three sections:
   - *Candidates*: the directory — add / edit / delete candidates (name, email,
-    phone) with search and a per-row "Assign Quiz" shortcut. Candidates are also
-    created/updated automatically when they start an exam.
+    phone) with search, a per-row "Assign Quiz" shortcut, and **bulk CSV
+    upload** (upsert by email — latest values win, blank cells keep existing
+    values, later rows win on duplicate emails within the file). Candidates can
+    also register themselves on the exam portal's Register page.
   - *Quiz Assignments*: assign quizzes (multiple allowed) to a candidate email;
-    table with search, pending/completed status and unassign.
+    table with search, pending/completed status and unassign. Completed
+    assignments have an **↻ Allow Retake** toggle — once enabled, the candidate
+    sees the quiz as pending again and can retake it (their earlier attempts
+    stay in Candidate Records; the retake is consumed on submission, and
+    re-assigning a completed quiz auto-enables the retake).
   - *Candidate Records*: spreadsheet table (Name, Email, Phone, Quiz, Marks,
     Result, Date), free-text search, delete, full **CSV download**, and a
     per-candidate **⬇ Results** button that downloads that candidate's entire
@@ -129,7 +135,8 @@ and snapshotted onto the attempt, so results stay stable even if the quiz is edi
 | `/api/quizzes` | GET/POST/PUT/DELETE | Quiz CRUD (+ live question counts) — admin session required |
 | `/api/questions` | GET/POST/PUT/DELETE | Question CRUD (up to 8 options, multi-quiz links) |
 | `/api/questions/bulk` | POST | CSV bulk upload of questions for a quiz |
-| `/api/assignments` | GET/POST/DELETE | Assign quizzes to candidate emails |
+| `/api/candidates/bulk` | POST | CSV bulk upload of candidates (upsert by email) |
+| `/api/assignments` | GET/POST/PATCH/DELETE | Assign quizzes to candidate emails; PATCH toggles retake eligibility |
 | `/api/settings` | GET/PUT | Global Easy / Medium / Hard seconds |
 | `/api/results` | GET/DELETE | Candidate attempt records |
 | `/api/exam/register` | POST | Public self-registration (upsert by email — latest values win) |
