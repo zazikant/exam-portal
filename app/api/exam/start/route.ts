@@ -7,7 +7,9 @@ import { supabase } from "@/lib/supabase";
  *
  * Picks `total_questions` RANDOM questions from the quiz's bank (fresh shuffle
  * on every attempt), creates an attempt row, and returns the questions WITHOUT
- * correct answers. The timer is the sum of each question's duration_minutes.
+ * correct answers. The passing threshold (in marks) is computed from the quiz's
+ * passing_percent. In "total" mode the exam timer is the sum of the questions'
+ * durations; in "per_question" mode each question carries its own limit.
  */
 export async function POST(req: NextRequest) {
   const body = (await req.json()) as {
@@ -58,6 +60,9 @@ export async function POST(req: NextRequest) {
 
   const total_marks = served.reduce((sum, q) => sum + (q.total_marks ?? 1), 0);
   const duration_seconds = served.reduce((sum, q) => sum + (q.duration_minutes ?? 1), 0) * 60;
+  // Passing threshold in marks, computed from the quiz's passing percentage.
+  const passing_marks =
+    total_marks > 0 ? Math.ceil((total_marks * (quiz.passing_percent ?? 40)) / 100) : 0;
 
   const { data: attempt, error: insertError } = await supabase
     .from("attempts")
@@ -70,7 +75,7 @@ export async function POST(req: NextRequest) {
       question_ids: served.map((q) => q.id),
       answers: {},
       total_marks,
-      passing_marks: quiz.passing_marks,
+      passing_marks,
     })
     .select("id")
     .single();
@@ -80,7 +85,9 @@ export async function POST(req: NextRequest) {
     attempt_id: attempt.id,
     quiz_name: quiz.quiz_name,
     total_questions: served.length,
-    passing_marks: quiz.passing_marks,
+    passing_marks,
+    passing_percent: quiz.passing_percent ?? 40,
+    timer_mode: quiz.timer_mode ?? "total",
     total_marks,
     duration_seconds,
     questions: served.map((q) => ({
@@ -90,6 +97,7 @@ export async function POST(req: NextRequest) {
         .map((o) => (o ?? "").trim())
         .filter((o) => o !== ""),
       marks: q.total_marks ?? 1,
+      duration_seconds: (q.duration_minutes ?? 1) * 60,
     })),
   });
 }

@@ -31,13 +31,15 @@ interface QuizBody {
   id?: string;
   quiz_name?: string;
   total_questions?: number | string;
-  passing_marks?: number | string;
+  passing_percent?: number | string;
+  timer_mode?: string;
 }
 
 function parseQuizBody(body: QuizBody) {
   const quiz_name = String(body.quiz_name ?? "").trim();
   const total_questions = Number(body.total_questions);
-  const passing_marks = Number(body.passing_marks);
+  const passing_percent = Number(body.passing_percent);
+  const timer_mode = body.timer_mode === "per_question" ? "per_question" : "total";
 
   if (!quiz_name) return { error: "Quiz Name is required" } as const;
   if (
@@ -46,12 +48,10 @@ function parseQuizBody(body: QuizBody) {
     total_questions > 500
   )
     return { error: "Total Questions must be a whole number between 1 and 500" } as const;
-  if (!Number.isInteger(passing_marks) || passing_marks < 0)
-    return { error: "Passing Marks must be zero or a positive whole number" } as const;
-  if (passing_marks > total_questions * 100)
-    return { error: "Passing Marks looks too high for this quiz" } as const;
+  if (!Number.isInteger(passing_percent) || passing_percent < 0 || passing_percent > 100)
+    return { error: "Passing Percentage must be a whole number between 0 and 100" } as const;
 
-  return { quiz_name, total_questions, passing_marks } as const;
+  return { quiz_name, total_questions, passing_percent, timer_mode } as const;
 }
 
 /** POST /api/quizzes — create a quiz. */
@@ -65,7 +65,8 @@ export async function POST(req: NextRequest) {
     .insert({
       quiz_name: parsed.quiz_name,
       total_questions: parsed.total_questions,
-      passing_marks: parsed.passing_marks,
+      passing_percent: parsed.passing_percent,
+      timer_mode: parsed.timer_mode,
     })
     .select()
     .single();
@@ -86,7 +87,8 @@ export async function PUT(req: NextRequest) {
     .update({
       quiz_name: parsed.quiz_name,
       total_questions: parsed.total_questions,
-      passing_marks: parsed.passing_marks,
+      passing_percent: parsed.passing_percent,
+      timer_mode: parsed.timer_mode,
     })
     .eq("id", body.id)
     .select()

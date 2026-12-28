@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Quiz } from "@/lib/types";
+import { Quiz, TimerMode } from "@/lib/types";
 
 /** Add/Edit quiz modal — Quiz Name, Total Questions, Passing Marks. */
 export default function QuizModal({
@@ -15,7 +15,8 @@ export default function QuizModal({
 }) {
   const [quizName, setQuizName] = useState(initial?.quiz_name ?? "");
   const [totalQuestions, setTotalQuestions] = useState(String(initial?.total_questions ?? 40));
-  const [passingMarks, setPassingMarks] = useState(String(initial?.passing_marks ?? 20));
+  const [passingPercent, setPassingPercent] = useState(String(initial?.passing_percent ?? 40));
+  const [timerMode, setTimerMode] = useState<TimerMode>(initial?.timer_mode ?? "total");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -30,7 +31,8 @@ export default function QuizModal({
           id: initial?.id,
           quiz_name: quizName,
           total_questions: Number(totalQuestions),
-          passing_marks: Number(passingMarks),
+          passing_percent: Number(passingPercent),
+          timer_mode: timerMode,
         }),
       });
       const json = await res.json().catch(() => null);
@@ -78,16 +80,63 @@ export default function QuizModal({
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Passing Marks</span>
+              <span className="mb-1 block text-xs font-medium text-gray-600">Passing Percentage (%)</span>
               <input
                 className={inputCls}
                 type="number"
                 min={0}
-                value={passingMarks}
-                onChange={(e) => setPassingMarks(e.target.value)}
+                max={100}
+                value={passingPercent}
+                onChange={(e) => setPassingPercent(e.target.value)}
               />
+              <span className="mt-1 block text-[11px] text-gray-400">
+                Candidates pass at {passingPercent || 0}&percnt; of the total marks.
+              </span>
             </label>
           </div>
+
+          <fieldset>
+            <span className="mb-1 block text-xs font-medium text-gray-600">Timing Mode</span>
+            <div className="space-y-2">
+              <label
+                className={`flex cursor-pointer gap-2 rounded border px-3 py-2 ${
+                  timerMode === "total" ? "border-blue-500 bg-blue-50" : "border-gray-200"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="timer_mode"
+                  className="mt-0.5"
+                  checked={timerMode === "total"}
+                  onChange={() => setTimerMode("total")}
+                />
+                <span className="text-xs text-gray-700">
+                  <strong className="block text-gray-900">Total exam time</strong>
+                  One countdown for the whole exam (sum of the question durations).
+                  Candidates can move back and forth between questions.
+                </span>
+              </label>
+              <label
+                className={`flex cursor-pointer gap-2 rounded border px-3 py-2 ${
+                  timerMode === "per_question" ? "border-blue-500 bg-blue-50" : "border-gray-200"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="timer_mode"
+                  className="mt-0.5"
+                  checked={timerMode === "per_question"}
+                  onChange={() => setTimerMode("per_question")}
+                />
+                <span className="text-xs text-gray-700">
+                  <strong className="block text-gray-900">Per-question time limit</strong>
+                  Each question has its own countdown (its duration). Once a candidate
+                  moves ahead they <strong>cannot go back</strong>; time left over is
+                  not carried forward.
+                </span>
+              </label>
+            </div>
+          </fieldset>
           {error && <p className="text-xs text-red-600">{error}</p>}
         </div>
         <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-3">

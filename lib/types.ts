@@ -2,12 +2,24 @@ export type Difficulty = "Easy" | "Medium" | "Hard";
 
 export const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard"];
 
+/**
+ * Quiz timing mode:
+ * - "total"       — one countdown for the whole exam (sum of question
+ *                   durations); the candidate can move back and forth.
+ * - "per_question" — each question has its own time limit; once the
+ *                   candidate moves ahead they cannot go back.
+ */
+export type TimerMode = "total" | "per_question";
+
+export const TIMER_MODES: TimerMode[] = ["total", "per_question"];
+
 /** Quizzes tab record (question_count is merged in by the API). */
 export interface Quiz {
   id: string;
   quiz_name: string;
   total_questions: number;
-  passing_marks: number;
+  passing_percent: number;
+  timer_mode: TimerMode;
   question_count?: number;
   created_at?: string;
   updated_at?: string;
@@ -56,6 +68,7 @@ export interface ExamQuestion {
   question_text: string;
   options: string[];
   marks: number;
+  duration_seconds: number;
 }
 
 /** Response of POST /api/exam/start. */
@@ -63,9 +76,11 @@ export interface ExamStartResponse {
   attempt_id: string;
   quiz_name: string;
   total_questions: number;
-  passing_marks: number;
+  passing_marks: number; // computed threshold in marks (snapshot)
+  passing_percent: number;
+  timer_mode: TimerMode;
   total_marks: number;
-  duration_seconds: number;
+  duration_seconds: number; // whole-exam timer (total mode)
   questions: ExamQuestion[];
 }
 

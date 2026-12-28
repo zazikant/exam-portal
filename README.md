@@ -9,6 +9,7 @@ deployment from this GitHub repo.
   and see marks + pass/fail **immediately** after submitting
 - Every completed exam is recorded in the backend; the admin can search, delete and
   **download all candidate records as CSV**
+- **Light color scheme** throughout (no dark mode)
 
 ## How it works
 
@@ -16,17 +17,30 @@ deployment from this GitHub repo.
 
 | Table | Purpose |
 | --- | --- |
-| `quizzes` | Quiz Name, Total Number of Questions, Passing Marks |
+| `quizzes` | Quiz Name, Total Number of Questions, **Passing Percentage**, **Timing Mode** |
 | `questions` | Question, option_1…option_8 (up to 8 options), correct_option, Difficulty (Easy/Medium/Hard), Total Marks, Quiz Duration |
-| `attempts` | Candidate Name, Email, Phone, quiz, randomized question ids, answers, marks_obtained, total_marks, passed |
+| `attempts` | Candidate Name, Email, Phone, quiz, randomized question ids, answers, marks_obtained, total_marks, passing threshold snapshot, passed |
+
+### Passing percentage
+
+Quizzes define a **Passing Percentage** (e.g. 40%) instead of a fixed mark count. The passing
+threshold in marks is computed when the exam starts (`ceil(total_marks × passing_percent / 100)`)
+and snapshotted onto the attempt, so results stay stable even if the quiz is edited later.
+
+### Timing modes (per quiz)
+
+| Mode | Behavior |
+| --- | --- |
+| **Total exam time** | One countdown for the whole exam — the sum of the served questions' durations. The candidate can move back and forth freely (Previous / Next, clickable palette). |
+| **Per-question time limit** | Each question has its own countdown (its duration). Once the candidate moves ahead they **cannot go back**, and leftover time is not carried forward. Expiring a question auto-advances; expiring the last one auto-submits. |
 
 ### Exam flow (randomized per candidate)
 
 1. `POST /api/exam/start` — picks `total_questions` **random** questions from the quiz's bank
    (fresh Fisher–Yates shuffle every attempt), creates an `attempts` row, and returns the
-   questions **without correct answers**. The exam timer = sum of the served questions'
-   `duration_minutes`.
-2. Candidate answers; the timer auto-submits at 0.
+   questions **without correct answers**.
+2. Candidate answers; the timer auto-submits (total mode) or auto-advances (per-question mode)
+   when time runs out.
 3. `POST /api/exam/submit` — grades **server-side** (correct answers never reach the browser),
    stores the result, and returns marks, pass/fail, and correct count — displayed instantly.
 
@@ -34,7 +48,7 @@ deployment from this GitHub repo.
 
 - **Candidates** — spreadsheet table (Name, Email, Phone, Quiz, Marks, Result, Date), free-text
   search, delete, **CSV download**.
-- **Quizzes** — add/edit/delete quizzes (name, total questions, passing marks) + a
+- **Quizzes** — add/edit/delete quizzes (name, total questions, passing %, timing mode) + a
   "needs N more questions" badge when the bank is short.
 - **Question Bank** — add/edit/delete questions (up to 8 options, difficulty, marks, duration),
   filter by quiz, expandable options view, and **bulk CSV upload**.
@@ -68,7 +82,8 @@ create table public.quizzes (
   id               uuid primary key default gen_random_uuid(),
   quiz_name        text    not null,
   total_questions  integer not null default 40 check (total_questions > 0),
-  passing_marks    integer not null default 20 check (passing_marks >= 0),
+  passing_percent  integer not null default 40 check (passing_percent between 0 and 100),
+  timer_mode       text    not null default 'total' check (timer_mode in ('total','per_question')),
   created_at       timestamptz not null default now(),
   updated_at       timestamptz not null default now()
 );
@@ -98,7 +113,7 @@ create table public.attempts (
   answers        jsonb not null default '{}',
   marks_obtained integer not null default 0,
   total_marks    integer not null default 0,
-  passing_marks  integer not null default 0,
+  passing_marks  integer not null default 0, -- threshold snapshot (from passing_percent at start)
   passed         boolean not null default false,
   started_at     timestamptz not null default now(),
   submitted_at   timestamptz

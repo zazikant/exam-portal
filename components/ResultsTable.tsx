@@ -66,7 +66,7 @@ export default function ResultsTable({
       "Quiz Name Attended",
       "Marks Obtained",
       "Total Marks",
-      "Passing Marks",
+      "Passing Threshold",
       "Result",
       "Submitted At",
     ];

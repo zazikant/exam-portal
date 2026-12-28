@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ExamQuestion,
   ExamStartResponse,
   ExamSubmitResponse,
   OPTION_LETTERS,
   Quiz,
+  TimerMode,
 } from "@/lib/types";
 
 type Step = "register" | "exam" | "result";
@@ -27,7 +27,8 @@ export default function ExamPage() {
   // Exam session
   const [attemptId, setAttemptId] = useState("");
   const [quizName, setQuizName] = useState("");
-  const [questions, setQuestions] = useState<ExamQuestion[]>([]);
+  const [timerMode, setTimerMode] = useState<TimerMode>("total");
+  const [questions, setQuestions] = useState<ExamStartResponse["questions"]>([]);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [current, setCurrent] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -36,12 +37,13 @@ export default function ExamPage() {
   // Result
   const [result, setResult] = useState<ExamSubmitResponse | null>(null);
 
-  // Latest refs for the timer's auto-submit closure.
+  // Refs read by the timer callback (kept in sync via effects, never during render).
   const answersRef = useRef<Record<string, number>>({});
   const attemptIdRef = useRef("");
   const submittedRef = useRef(false);
+  // Absolute end-timestamp of the active countdown (whole exam or current question).
+  const endsAtRef = useRef(0);
 
-  // Keep the refs in sync with state (refs are read by the timer callback).
   useEffect(() => {
     answersRef.current = answers;
   }, [answers]);
@@ -95,21 +97,39 @@ export default function ExamPage() {
     }
   }, []);
 
-  // Countdown + auto-submit.
+  /** Per-question mode: move to the next question, or submit on the last one. */
+  const advance = useCallback(() => {
+    if (current < questions.length - 1) {
+      setCurrent((c) => c + 1);
+    } else {
+      void submitExam();
+    }
+  }, [current, questions.length, submitExam]);
+
+  // Per-question mode: arm a fresh countdown whenever the current question changes.
+  useEffect(() => {
+    if (step !== "exam" || timerMode !== "per_question") return;
+    const q = questions[current];
+    if (!q) return;
+    endsAtRef.current = Date.now() + q.duration_seconds * 1000;
+    queueMicrotask(() => setSecondsLeft(q.duration_seconds));
+  }, [step, timerMode, current, questions]);
+
+  // Shared 1s countdown. At zero: auto-submit (total mode) or auto-advance
+  // (per-question mode; advancing off the last question submits).
   useEffect(() => {
     if (step !== "exam") return;
-    const timer = setInterval(() => {
-      setSecondsLeft((s) => {
-        if (s <= 1) {
-          clearInterval(timer);
-          void submitExam(); // time's up — auto-submit whatever is answered
-          return 0;
-        }
-        return s - 1;
-      });
+    const interval = setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((endsAtRef.current - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      if (remaining <= 0) {
+        clearInterval(interval);
+        if (timerMode === "per_question") advance();
+        else void submitExam();
+      }
     }, 1000);
-    return () => clearInterval(timer);
-  }, [step, submitExam]);
+    return () => clearInterval(interval);
+  }, [step, timerMode, current, submitExam, advance]);
 
   async function startExam() {
     setFormError("");
@@ -139,10 +159,17 @@ export default function ExamPage() {
       setAttemptId(data.attempt_id);
       attemptIdRef.current = data.attempt_id;
       setQuizName(data.quiz_name);
+      setTimerMode(data.timer_mode);
       setQuestions(data.questions);
       setAnswers({});
       setCurrent(0);
-      setSecondsLeft(data.duration_seconds);
+      if (data.timer_mode === "total") {
+        endsAtRef.current = Date.now() + data.duration_seconds * 1000;
+        setSecondsLeft(data.duration_seconds);
+      } else if (data.questions[0]) {
+        endsAtRef.current = Date.now() + data.questions[0].duration_seconds * 1000;
+        setSecondsLeft(data.questions[0].duration_seconds);
+      }
       setStep("exam");
     } catch {
       setFormError("Network error — please try again");
@@ -159,6 +186,7 @@ export default function ExamPage() {
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
   const ss = String(secondsLeft % 60).padStart(2, "0");
   const answeredCount = Object.keys(answers).length;
+  const noGoingBack = timerMode === "per_question";
 
   const inputCls =
     "w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm text-black outline-none focus:border-blue-500";
@@ -176,8 +204,8 @@ export default function ExamPage() {
         <div className="mx-auto max-w-md rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
           <h2 className="mb-1 text-base font-semibold text-gray-800">Candidate Details</h2>
           <p className="mb-4 text-xs text-gray-500">
-            Questions are randomized on every attempt. The exam timer is the sum of the durations
-            of your questions.
+            Questions are randomized on every attempt. You pass at the quiz&apos;s passing
+            percentage of the total marks.
           </p>
           <div className="space-y-3">
             <label className="block">
@@ -203,7 +231,10 @@ export default function ExamPage() {
                 {quizzes.length === 0 && <option value="">No quizzes available yet</option>}
                 {quizzes.map((z) => (
                   <option key={z.id} value={z.id}>
-                    {z.quiz_name} ({z.total_questions} questions)
+                    {z.quiz_name} — {z.total_questions} questions ·{" "}
+                    {z.timer_mode === "per_question"
+                      ? "timed per question, no going back"
+                      : "single timer, free navigation"}
                   </option>
                 ))}
               </select>
@@ -227,6 +258,7 @@ export default function ExamPage() {
               <p className="text-sm font-semibold text-gray-900">{quizName}</p>
               <p className="text-xs text-gray-500">
                 Question {current + 1} of {questions.length} · {answeredCount} answered
+                {noGoingBack ? " · you cannot go back" : ""}
               </p>
             </div>
             <div
@@ -234,23 +266,28 @@ export default function ExamPage() {
                 secondsLeft < 60 ? "bg-red-100 text-red-700" : "bg-gray-100 text-gray-700"
               }`}
             >
-              ⏱ {mm}:{ss}
+              {noGoingBack ? "⏱ question " : "⏱ "}
+              {mm}:{ss}
             </div>
           </div>
 
-          {/* progress dots */}
+          {/* progress dots — clickable in total mode, read-only in per-question mode */}
           <div className="mb-4 flex flex-wrap gap-1.5">
             {questions.map((q, i) => (
               <button
                 key={q.id}
-                onClick={() => setCurrent(i)}
+                onClick={() => {
+                  if (!noGoingBack) setCurrent(i);
+                }}
+                disabled={noGoingBack}
                 className={`h-7 w-7 rounded text-xs font-semibold ${
                   i === current
                     ? "bg-blue-600 text-white"
                     : answers[q.id]
                       ? "bg-green-100 text-green-700"
-                      : "bg-gray-100 text-gray-500 hover:bg-gray-200"
-                }`}
+                      : "bg-gray-100 text-gray-500"
+                } ${noGoingBack ? "cursor-default" : "hover:bg-gray-200"}`}
+                title={noGoingBack ? "Locked — this quiz does not allow going back" : undefined}
               >
                 {i + 1}
               </button>
@@ -261,6 +298,7 @@ export default function ExamPage() {
             <p className="mb-1 text-xs font-medium uppercase tracking-wide text-gray-400">
               Question {current + 1} · {questions[current].marks} mark
               {questions[current].marks === 1 ? "" : "s"}
+              {noGoingBack && ` · ${questions[current].duration_seconds / 60} min limit`}
             </p>
             <p className="mb-4 text-base font-medium text-gray-900">
               {questions[current].question_text}
@@ -294,13 +332,19 @@ export default function ExamPage() {
           </div>
 
           <div className="mt-4 flex items-center justify-between">
-            <button
-              onClick={() => setCurrent((c) => Math.max(0, c - 1))}
-              disabled={current === 0}
-              className="rounded border border-gray-300 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40"
-            >
-              ← Previous
-            </button>
+            {!noGoingBack ? (
+              <button
+                onClick={() => setCurrent((c) => Math.max(0, c - 1))}
+                disabled={current === 0}
+                className="rounded border border-gray-300 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40"
+              >
+                ← Previous
+              </button>
+            ) : (
+              <span className="text-xs italic text-gray-400">
+                This quiz is timed per question — once you move ahead, you cannot return.
+              </span>
+            )}
             {current < questions.length - 1 ? (
               <button
                 onClick={() => setCurrent((c) => Math.min(questions.length - 1, c + 1))}
@@ -352,8 +396,8 @@ export default function ExamPage() {
             <span className="text-lg font-medium text-gray-400"> / {result.total_marks}</span>
           </p>
           <p className="mt-2 text-sm text-gray-500">
-            Correct answers: {result.correct_count} of {result.total_questions} · Passing marks:{" "}
-            {result.passing_marks}
+            Correct answers: {result.correct_count} of {result.total_questions} · Passing
+            threshold: {result.passing_marks} marks
           </p>
           <p className="mt-1 text-sm text-gray-500">
             Score:{" "}

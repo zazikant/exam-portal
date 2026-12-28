@@ -70,7 +70,8 @@ export default function QuizzesTable({
             <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
               <th className="px-3 py-2">Quiz Name</th>
               <th className="px-3 py-2">Total Number of Questions</th>
-              <th className="px-3 py-2">Passing Marks</th>
+              <th className="px-3 py-2">Passing %</th>
+              <th className="px-3 py-2">Timing</th>
               <th className="px-3 py-2">Questions in Bank</th>
               <th className="px-3 py-2"></th>
             </tr>
@@ -78,14 +79,14 @@ export default function QuizzesTable({
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={5} className="px-3 py-8 text-center text-sm text-gray-400">
+                <td colSpan={6} className="px-3 py-8 text-center text-sm text-gray-400">
                   Loading…
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-3 py-8 text-center text-sm text-gray-400">
+                <td colSpan={6} className="px-3 py-8 text-center text-sm text-gray-400">
                   No quizzes yet. Click &ldquo;Add Quiz&rdquo; to create one, then add questions in the
                   Question Bank tab.
                 </td>
@@ -98,7 +99,18 @@ export default function QuizzesTable({
                   <tr key={q.id} className="border-b border-gray-100 text-gray-700 hover:bg-gray-50">
                     <td className="px-3 py-2 font-medium text-gray-900">{q.quiz_name}</td>
                     <td className="px-3 py-2">{q.total_questions}</td>
-                    <td className="px-3 py-2">{q.passing_marks}</td>
+                    <td className="px-3 py-2 font-semibold text-gray-900">{q.passing_percent}%</td>
+                    <td className="px-3 py-2">
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                          q.timer_mode === "per_question"
+                            ? "bg-purple-100 text-purple-700"
+                            : "bg-gray-100 text-gray-600"
+                        }`}
+                      >
+                        {q.timer_mode === "per_question" ? "Per question · no going back" : "Total time"}
+                      </span>
+                    </td>
                     <td className="px-3 py-2">
                       {q.question_count ?? 0}
                       {missing > 0 && (
