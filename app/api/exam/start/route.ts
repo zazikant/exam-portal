@@ -5,11 +5,10 @@ import { supabase } from "@/lib/supabase";
  * POST /api/exam/start
  * Body: { candidate_name, email, phone, quiz_id? }
  *
- * The candidate UI does NOT pick a quiz — the quiz is resolved in order:
- * 1. an explicit quiz_id (admin/testing),
- * 2. the candidate's pending assignments (earliest assigned quiz not yet
- *    attempted),
- * 3. the admin-designated default quiz — so ANY candidate can register.
+ * The candidate picks a quiz from their "my exams" cards (pending assignments
+ * + the default quiz), and the chosen quiz_id is validated server-side:
+ * it must be a pending assignment for this email or the admin-designated
+ * default quiz. Without a quiz_id the server auto-resolves in that same order.
  *
  * Picks `total_questions` RANDOM questions from the quiz's bank (fresh shuffle
  * on every attempt), creates an attempt row, and returns the questions WITHOUT
@@ -28,39 +27,41 @@ export async function POST(req: NextRequest) {
   const candidate_name = String(body.candidate_name ?? "").trim();
   const email = String(body.email ?? "").trim().toLowerCase();
   const phone = String(body.phone ?? "").trim();
-  const explicit_quiz_id = String(body.quiz_id ?? "").trim();
 
   if (!candidate_name) return Response.json({ error: "Candidate Name is required" }, { status: 400 });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return Response.json({ error: "A valid Email is required" }, { status: 400 });
 
-  // Resolve the quiz: explicit id, pending assignment, or the default quiz —
-  // so ANY candidate can register, assignment or not.
-  let quiz_id = explicit_quiz_id;
+  // Resolve + validate the quiz:
+  // 1. explicit quiz_id (sent by the candidate's quiz cards, or admin/testing) —
+  //    allowed only if it is a pending assignment for this email or the default quiz;
+  // 2. no quiz_id — auto-resolve: first pending assignment, else the default quiz.
+  const candidate_quiz_id = String(body.quiz_id ?? "").trim();
+  let quiz_id: string = candidate_quiz_id;
   let pending_after = 0;
 
+  const { data: assignments, error: aErr } = await supabase
+    .from("assignments")
+    .select("quiz_id, created_at")
+    .eq("email", email)
+    .order("created_at", { ascending: true });
+  if (aErr) return Response.json({ error: aErr.message }, { status: 500 });
+
+  const { data: submitted, error: sErr } = await supabase
+    .from("attempts")
+    .select("quiz_id")
+    .eq("email", email)
+    .not("submitted_at", "is", null);
+  if (sErr) return Response.json({ error: sErr.message }, { status: 500 });
+
+  const done = new Set((submitted ?? []).map((a) => a.quiz_id));
+  const pending = (assignments ?? []).filter((a) => !done.has(a.quiz_id));
+  const fromAssignment = (id: string) => pending.some((p) => p.quiz_id === id);
+
   if (!quiz_id) {
-    const { data: assignments, error: aErr } = await supabase
-      .from("assignments")
-      .select("quiz_id, created_at")
-      .eq("email", email)
-      .order("created_at", { ascending: true });
-    if (aErr) return Response.json({ error: aErr.message }, { status: 500 });
-
-    const { data: submitted, error: sErr } = await supabase
-      .from("attempts")
-      .select("quiz_id")
-      .eq("email", email)
-      .not("submitted_at", "is", null);
-    if (sErr) return Response.json({ error: sErr.message }, { status: 500 });
-
-    const done = new Set((submitted ?? []).map((a) => a.quiz_id));
-    const pending = (assignments ?? []).filter((a) => !done.has(a.quiz_id));
-
     if (pending.length > 0) {
       // Assigned exams come first, in assignment order.
       quiz_id = pending[0].quiz_id;
-      pending_after = pending.length - 1;
     } else {
       // No pending assignment → the admin-designated default quiz.
       const { data: def, error: dErr } = await supabase
@@ -69,9 +70,7 @@ export async function POST(req: NextRequest) {
         .eq("is_default", true)
         .maybeSingle();
       if (dErr) return Response.json({ error: dErr.message }, { status: 500 });
-      if (def) {
-        quiz_id = def.id;
-      } else {
+      if (!def)
         return Response.json(
           {
             error:
@@ -79,9 +78,11 @@ export async function POST(req: NextRequest) {
           },
           { status: 400 }
         );
-      }
+      quiz_id = def.id;
     }
   }
+
+  pending_after = fromAssignment(quiz_id) ? pending.length - 1 : pending.length;
 
   const { data: quiz, error: quizError } = await supabase
     .from("quizzes")
@@ -90,6 +91,14 @@ export async function POST(req: NextRequest) {
     .maybeSingle();
   if (quizError) return Response.json({ error: quizError.message }, { status: 500 });
   if (!quiz) return Response.json({ error: "Quiz not found" }, { status: 404 });
+
+  // The requested quiz must be available to this candidate.
+  if (candidate_quiz_id && !quiz.is_default && !fromAssignment(quiz_id)) {
+    return Response.json(
+      { error: "This quiz is not available for your email. Please pick one from your exam list." },
+      { status: 403 }
+    );
+  }
 
   const { data: allQuestions, error: qError } = await supabase
     .from("questions")

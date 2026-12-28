@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  ExamCard,
   ExamStartResponse,
   ExamSubmitResponse,
   OPTION_LETTERS,
   TimerMode,
 } from "@/lib/types";
 
-type Step = "register" | "exam" | "result";
+type Step = "register" | "quizzes" | "exam" | "result";
 
 export default function ExamPage() {
   const [step, setStep] = useState<Step>("register");
@@ -21,10 +22,15 @@ export default function ExamPage() {
   const [formError, setFormError] = useState("");
   const [starting, setStarting] = useState(false);
 
+  // "My exams" cards
+  const [cards, setCards] = useState<ExamCard[]>([]);
+  const [cardsLoading, setCardsLoading] = useState(false);
+
   // Exam session
   const [attemptId, setAttemptId] = useState("");
   const [quizName, setQuizName] = useState("");
   const [timerMode, setTimerMode] = useState<TimerMode>("total");
+  const [examTotalSeconds, setExamTotalSeconds] = useState(0);
   const [questions, setQuestions] = useState<ExamStartResponse["questions"]>([]);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [current, setCurrent] = useState(0);
@@ -84,7 +90,8 @@ export default function ExamPage() {
     }
   }, [current, questions.length, submitExam]);
 
-  // Per-question mode: arm a fresh countdown whenever the current question changes.
+  // Per-question mode: arm a fresh countdown whenever the current question changes
+  // (covers the first question too, when the exam starts).
   useEffect(() => {
     if (step !== "exam" || timerMode !== "per_question") return;
     const q = questions[current];
@@ -92,6 +99,13 @@ export default function ExamPage() {
     endsAtRef.current = Date.now() + q.duration_seconds * 1000;
     queueMicrotask(() => setSecondsLeft(q.duration_seconds));
   }, [step, timerMode, current, questions]);
+
+  // Total mode: arm the whole-exam countdown when the exam starts.
+  useEffect(() => {
+    if (step !== "exam" || timerMode !== "total" || examTotalSeconds <= 0) return;
+    endsAtRef.current = Date.now() + examTotalSeconds * 1000;
+    queueMicrotask(() => setSecondsLeft(examTotalSeconds));
+  }, [step, timerMode, examTotalSeconds]);
 
   // Shared 1s countdown. At zero: auto-submit (total mode) or auto-advance
   // (per-question mode; advancing off the last question submits).
@@ -109,10 +123,37 @@ export default function ExamPage() {
     return () => clearInterval(interval);
   }, [step, timerMode, current, submitExam, advance]);
 
-  async function startExam() {
+  /** Registration → load the candidate's quiz cards. */
+  async function viewExams() {
     setFormError("");
     if (!name.trim()) return setFormError("Please enter your name");
     if (!email.trim()) return setFormError("Please enter your email");
+
+    setCardsLoading(true);
+    try {
+      const res = await fetch(`/api/exam/available?email=${encodeURIComponent(email)}`);
+      const json = await res.json();
+      if (!res.ok) {
+        setFormError(json?.error || `Could not load your exams (HTTP ${res.status})`);
+        return;
+      }
+      setCards(Array.isArray(json.cards) ? json.cards : []);
+      setStep("quizzes");
+    } catch {
+      setFormError("Network error — please try again");
+    } finally {
+      setCardsLoading(false);
+    }
+  }
+
+  /** Start the exam for a chosen quiz card. */
+  async function startCard(card: ExamCard) {
+    setFormError("");
+    if (card.status === "completed") return;
+    if (card.question_count === 0) {
+      alert("This quiz has no questions yet. Please contact the administrator.");
+      return;
+    }
 
     setStarting(true);
     try {
@@ -123,12 +164,12 @@ export default function ExamPage() {
           candidate_name: name,
           email,
           phone,
-          // No quiz_id — the server resolves the next pending assigned quiz.
+          quiz_id: card.quiz_id,
         }),
       });
       const json = await res.json();
       if (!res.ok) {
-        setFormError(json?.error || `Could not start the exam (HTTP ${res.status})`);
+        alert(json?.error || `Could not start the exam (HTTP ${res.status})`);
         return;
       }
       const data = json as ExamStartResponse;
@@ -141,24 +182,29 @@ export default function ExamPage() {
       setAnswers({});
       setCurrent(0);
       setPendingAfter(data.pending_after ?? 0);
-      if (data.timer_mode === "total") {
-        endsAtRef.current = Date.now() + data.duration_seconds * 1000;
-        setSecondsLeft(data.duration_seconds);
-      } else if (data.questions[0]) {
-        endsAtRef.current = Date.now() + data.questions[0].duration_seconds * 1000;
-        setSecondsLeft(data.questions[0].duration_seconds);
-      }
+      setExamTotalSeconds(data.duration_seconds);
       setStep("exam");
     } catch {
-      setFormError("Network error — please try again");
+      alert("Network error — please try again");
     } finally {
       setStarting(false);
     }
   }
 
-  function retake() {
+  /** From the result screen back to the (refreshed) exam list. */
+  async function backToExams() {
     setResult(null);
-    setStep("register");
+    setCardsLoading(true);
+    try {
+      const res = await fetch(`/api/exam/available?email=${encodeURIComponent(email)}`);
+      const json = await res.json();
+      setCards(Array.isArray(json.cards) ? json.cards : []);
+      setStep("quizzes");
+    } catch {
+      setStep("quizzes");
+    } finally {
+      setCardsLoading(false);
+    }
   }
 
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
@@ -182,9 +228,9 @@ export default function ExamPage() {
         <div className="mx-auto max-w-md rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
           <h2 className="mb-1 text-base font-semibold text-gray-800">Candidate Details</h2>
           <p className="mb-4 text-xs text-gray-500">
-            Enter your details to begin. If quizzes have been assigned to your email they will
-            start automatically, one by one; otherwise you will be given the default quiz set by
-            the administrator. Questions are randomized on every attempt.
+            Enter your details to see the quizzes available to you — quizzes assigned to your
+            email, plus the administrator&apos;s default quiz. Questions are randomized on every
+            attempt.
           </p>
           <div className="space-y-3">
             <label className="block">
@@ -193,7 +239,7 @@ export default function ExamPage() {
             </label>
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-gray-600">
-                Email (the one your exam was assigned to)
+                Email (the one your exams were assigned to)
               </span>
               <input
                 className={inputCls}
@@ -208,12 +254,103 @@ export default function ExamPage() {
             </label>
             {formError && <p className="text-xs text-red-600">{formError}</p>}
             <button
-              onClick={startExam}
-              disabled={starting}
+              onClick={viewExams}
+              disabled={cardsLoading}
               className="w-full rounded bg-blue-600 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
             >
-              {starting ? "Preparing your exam…" : "Start Exam"}
+              {cardsLoading ? "Loading your exams…" : "View My Exams →"}
             </button>
+          </div>
+        </div>
+      )}
+
+      {step === "quizzes" && (
+        <div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-gray-900">Hi {name.split(" ")[0]} 👋</h2>
+              <p className="text-xs text-gray-500">
+                Your available quizzes — start whichever is pending.
+              </p>
+            </div>
+            <button
+              onClick={() => setStep("register")}
+              className="text-xs text-gray-500 hover:underline"
+            >
+              Not you? Change details
+            </button>
+          </div>
+
+          {cardsLoading && (
+            <p className="py-10 text-center text-sm text-gray-400">Loading your exams…</p>
+          )}
+
+          {!cardsLoading && cards.length === 0 && (
+            <div className="rounded-lg border border-gray-200 bg-white p-10 text-center">
+              <p className="text-sm text-gray-500">
+                No quizzes are available for your email yet, and no default quiz is configured.
+                Please contact the administrator.
+              </p>
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            {!cardsLoading &&
+              cards.map((card) => {
+                const completed = card.status === "completed";
+                const notReady = card.question_count === 0;
+                return (
+                  <div
+                    key={card.quiz_id}
+                    className={`flex flex-col rounded-lg border bg-white p-5 shadow-sm ${
+                      completed ? "border-gray-200 opacity-75" : "border-gray-200"
+                    }`}
+                  >
+                    <div className="mb-1 flex items-start justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-gray-900">{card.quiz_name}</h3>
+                      {card.source === "default" && !completed && (
+                        <span className="shrink-0 rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700">
+                          Default
+                        </span>
+                      )}
+                    </div>
+                    <p className="mb-3 text-xs text-gray-500">
+                      {card.total_questions} questions · passing {card.passing_percent}% ·{" "}
+                      {card.timer_mode === "per_question" ? (
+                        <span title="Each question has its own time limit; no going back">
+                          timed per question
+                        </span>
+                      ) : (
+                        "single timer"
+                      )}
+                    </p>
+
+                    {completed ? (
+                      <div className="mt-auto">
+                        <p className="text-sm font-semibold text-gray-900">
+                          {card.marks_obtained} / {card.total_marks} marks
+                        </p>
+                        <span
+                          className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                            card.passed ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"
+                          }`}
+                        >
+                          {card.passed ? "PASSED" : "FAILED"} · COMPLETED
+                        </span>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => startCard(card)}
+                        disabled={starting || notReady}
+                        title={notReady ? "This quiz has no questions yet" : undefined}
+                        className="mt-auto rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        {notReady ? "Not ready yet" : "Start Exam →"}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
           </div>
         </div>
       )}
@@ -376,27 +513,17 @@ export default function ExamPage() {
 
           {pendingAfter > 0 && (
             <p className="mt-4 rounded bg-blue-50 px-3 py-2 text-xs text-blue-700">
-              You have {pendingAfter} more exam{pendingAfter === 1 ? "" : "s"} assigned — click
-              &ldquo;Start Next Exam&rdquo; below when you are ready.
+              You have {pendingAfter} more assigned exam{pendingAfter === 1 ? "" : "s"} waiting.
             </p>
           )}
 
           <div className="mt-8 flex justify-center gap-2">
-            {pendingAfter > 0 ? (
-              <button
-                onClick={retake}
-                className="rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
-              >
-                Start Next Exam
-              </button>
-            ) : (
-              <button
-                onClick={retake}
-                className="rounded border border-gray-300 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50"
-              >
-                Take Another Exam
-              </button>
-            )}
+            <button
+              onClick={backToExams}
+              className="rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              ← Back to My Exams
+            </button>
           </div>
         </div>
       )}

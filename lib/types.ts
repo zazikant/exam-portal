@@ -59,6 +59,21 @@ export interface Assignment {
   created_at: string;
 }
 
+/** A quiz card shown to a candidate on the "my exams" screen. */
+export interface ExamCard {
+  quiz_id: string;
+  quiz_name: string;
+  total_questions: number;
+  passing_percent: number;
+  timer_mode: TimerMode;
+  question_count: number;
+  source: "assigned" | "default";
+  status: "pending" | "completed";
+  marks_obtained?: number;
+  total_marks?: number;
+  passed?: boolean;
+}
+
 /** Candidate attempt / result record (Candidates tab). */
 export interface Attempt {
   id: string;

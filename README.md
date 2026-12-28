@@ -22,18 +22,20 @@ deployment from this GitHub repo.
 | `assignments` | Admin-assigned quizzes per candidate email (drives the candidate portal — no quiz dropdown) |
 | `attempts` | Candidate Name, Email, Phone, quiz, randomized question ids, answers, marks_obtained, total_marks, passing threshold snapshot, passed |
 
-### Candidate flow (assigned quizzes + default quiz, no dropdown)
+### Candidate flow (quiz cards, no dropdown)
 
 1. The admin assigns one or more quizzes to a candidate email in the
    **Candidates → Quiz Assignments** section (multiple quizzes per email are allowed),
    and/or designates a **default quiz** in the Quizzes tab (★ Make Default).
-2. The candidate opens `/exam`, enters name / email / phone — **no quiz selection**.
-   The server resolves the quiz in this order:
-   1. the earliest assigned quiz for that email that has not been attempted yet;
-   2. if none is pending — the **default quiz**, so **any candidate can register**;
-   3. if neither exists — a clear error message.
-3. After finishing (and seeing their result), if more quizzes are assigned the
-   candidate can start the next one right away.
+2. The candidate opens `/exam`, enters name / email / phone — **no quiz dropdown** —
+   and is shown **quiz cards** ("View My Exams"): their pending assignments (in
+   assignment order) plus the default quiz, so **any candidate can register**.
+   Completed exams show their marks and a PASSED/FAILED badge; pending cards have a
+   **Start Exam** button. A quiz with no questions shows "Not ready yet".
+3. The chosen `quiz_id` is **validated server-side** — a candidate can only start a
+   quiz that is a pending assignment for their email or the default quiz.
+4. After submitting, the result screen links back to the (refreshed) exam list.
+   If nothing is available at all, the candidate sees a clear message.
 
 ### Passing percentage
 
@@ -50,10 +52,12 @@ and snapshotted onto the attempt, so results stay stable even if the quiz is edi
 
 ### Exam flow (randomized per candidate)
 
-1. `POST /api/exam/start` — resolves the quiz (pending assignment → default quiz →
-   explicit `quiz_id`), picks `total_questions` **random** questions
-   from the quiz's bank (fresh Fisher–Yates shuffle every attempt), creates an
-   `attempts` row, and returns the questions **without correct answers**.
+1. `GET /api/exam/available?email=` — the candidate's quiz cards (pending +
+   completed assignments + the default quiz, with status and marks).
+2. `POST /api/exam/start` — validates the chosen quiz (pending assignment or
+   default), picks `total_questions` **random** questions from the quiz's bank
+   (fresh Fisher–Yates shuffle every attempt), creates an `attempts` row, and
+   returns the questions **without correct answers**.
 2. Candidate answers; the timer auto-submits (total mode) or auto-advances (per-question mode)
    when time runs out.
 3. `POST /api/exam/submit` — grades **server-side** (correct answers never reach the browser),
@@ -81,7 +85,8 @@ and snapshotted onto the attempt, so results stay stable even if the quiz is edi
 | `/api/questions/bulk` | POST | CSV bulk upload of questions for a quiz |
 | `/api/assignments` | GET/POST/DELETE | Assign quizzes to candidate emails |
 | `/api/results` | GET/DELETE | Candidate attempt records |
-| `/api/exam/start` | POST | Randomized exam generation (resolves the assigned quiz) |
+| `/api/exam/available` | GET | The candidate's quiz cards (assignments + default, with status) |
+| `/api/exam/start` | POST | Randomized exam generation (quiz availability validated) |
 | `/api/exam/submit` | POST | Server-side scoring + result storage |
 
 ## Setup
