@@ -154,6 +154,31 @@ export default function AssignmentsTable({
     onChanged();
   }
 
+  /** Bulk retake: mark every selected assignment eligible for retaking. */
+  async function handleRetakeSelected() {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    if (
+      !confirm(
+        `Allow retake for ${ids.length} selected assignment${ids.length === 1 ? "" : "s"}?\n\n` +
+          "Those candidates can take the quiz again; their earlier attempts stay in the records."
+      )
+    )
+      return;
+    const res = await fetch("/api/assignments", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids, allow_retake: true }),
+    });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      alert(json?.error || `Update failed (HTTP ${res.status})`);
+      return;
+    }
+    setSelected(new Set());
+    onChanged();
+  }
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const query = debouncedSearch.trim();
   const pageIds = rows.map((r) => r.id);
@@ -185,6 +210,13 @@ export default function AssignmentsTable({
                 className="rounded border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
               >
                 Clear selection
+              </button>
+              <button
+                onClick={handleRetakeSelected}
+                className="rounded bg-purple-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-purple-700"
+                title="Mark every selected assignment eligible for retaking"
+              >
+                ↻ Allow Retake ({selected.size})
               </button>
               <button
                 onClick={handleUnassignSelected}

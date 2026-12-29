@@ -111,6 +111,22 @@ their saved answers, the question they were on — with the remaining time
 as of termination (the clock is paused while terminated). In per-question
 mode the current question's countdown continues from its remaining time.
 
+**Closed tab = paused, resumable any time.** The exam clock only runs
+while the exam page is open. Progress is snapshotted on every answer,
+every 30 seconds, and on unload (`sendBeacon → POST /api/exam/save`); the
+snapshotted remaining time is **frozen** until the candidate opens the
+exam again — so closing the tab (or a crash) retains the state and the
+candidate resumes from that point at any time, with the time they had
+left. The exam is never auto-completed by away time; only a genuine
+timeout while the page is open auto-submits.
+
+**Retake (bulk too).** Retake eligibility can be toggled per row on the
+Quiz Assignments table, per submitted record in Candidate Records (↻
+Retake, via email + quiz pair), or in bulk: select multiple rows on
+either table → **↻ Allow Retake (N)** (`PATCH /api/assignments` accepts
+`{id}`, `{ids}`, `{email, quiz_id}` or `{pairs}`).
+
+
 
 Other API additions: `PATCH /api/quizzes {id, is_default}` (toggle default),
 `search_quizzes` now returns `is_default`, and all bulk `{ids}` params are

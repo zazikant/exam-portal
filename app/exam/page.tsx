@@ -126,6 +126,37 @@ function ExamApp() {
     }
   }, []);
 
+  /** Snapshot progress to the server (fire-and-forget). The saved remaining
+   * time is FROZEN until the exam is opened again — so a closed tab or a
+   * crash retains the state, and the candidate resumes with the time they
+   * had left. Called every 30s, on every answer and on unload. */
+  const saveProgress = useCallback(async (overrideAnswers?: Record<string, number>) => {
+    const attempt_id = attemptIdRef.current;
+    if (!attempt_id || submittedRef.current || terminatedRef.current) return;
+    try {
+      await fetch("/api/exam/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          attempt_id,
+          answers: overrideAnswers ?? answersRef.current,
+          current_question: currentRef.current + 1,
+          remaining_seconds: Math.max(0, secondsLeftRef.current),
+        }),
+      });
+    } catch {
+      // Non-fatal — the next autosave or the unload beacon retries.
+    }
+  }, []);
+
+  // Periodic autosave while the exam is open (safety net for crashes — the
+  // unload beacon only fires on a clean close/refresh).
+  useEffect(() => {
+    if (step !== "exam") return;
+    const interval = setInterval(() => void saveProgress(), 30_000);
+    return () => clearInterval(interval);
+  }, [step, saveProgress]);
+
   /** Per-question mode: move to the next question, or submit on the last one. */
   const advance = useCallback(() => {
     if (current < questions.length - 1) {
@@ -179,8 +210,9 @@ function ExamApp() {
   //      exam immediately — a snapshot (answers, current question, remaining
   //      time) is stored so the ADMIN can resume it later.
   //   3. A refresh or tab close does NOT terminate — instead a progress
-  //      snapshot is sent via sendBeacon so the exam restores on return
-  //      (the clock keeps running; in-progress time is never paused).
+  //      snapshot is sent via sendBeacon. The snapshot's remaining time is
+  //      frozen, so the candidate can resume from that point at any time
+  //      (the exam clock only runs while the page is open).
   // ---------------------------------------------------------------------
   useEffect(() => {
     if (step !== "exam") return;
@@ -602,9 +634,11 @@ function ExamApp() {
                     className="mt-0.5 shrink-0"
                     name={`q-${questions[current].id}`}
                     checked={answers[questions[current].id] === i + 1}
-                    onChange={() =>
-                      setAnswers((prev) => ({ ...prev, [questions[current].id]: i + 1 }))
-                    }
+                    onChange={() => {
+                      const next = { ...answers, [questions[current].id]: i + 1 };
+                      setAnswers(next);
+                      void saveProgress(next); // snapshot immediately (answersRef lags a render)
+                    }}
                   />
                   <span className="leading-snug">
                     <strong className="mr-1.5">{OPTION_LETTERS[i]}.</strong>

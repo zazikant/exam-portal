@@ -198,22 +198,95 @@ export async function POST(req: NextRequest) {
   return Response.json({ assigned: data?.length ?? 0, retake_enabled: completedIds.length }, { status: 201 });
 }
 
-/** PATCH /api/assignments — {id, allow_retake} toggles retake eligibility. */
+/**
+ * PATCH /api/assignments — toggle retake eligibility.
+ *
+ * Body (allow_retake boolean required in every shape):
+ *   {id}                                  — one assignment by id
+ *   {ids: [...]}                          — many assignments by id (bulk select)
+ *   {email, quiz_id}                      — one assignment by pair (Candidate Records row)
+ *   {pairs: [{email, quiz_id}, ...]}      — many by pair (Candidate Records bulk select)
+ */
 export async function PATCH(req: NextRequest) {
   if (!isAdminRequest(req)) return unauthorized();
-  const body = (await req.json()) as { id?: string; allow_retake?: boolean };
-  if (!body.id) return Response.json({ error: "id is required" }, { status: 400 });
+  const body = (await req.json()) as {
+    id?: string;
+    ids?: string[];
+    email?: string;
+    quiz_id?: string;
+    pairs?: { email?: string; quiz_id?: string }[];
+    allow_retake?: boolean;
+  };
   if (typeof body.allow_retake !== "boolean")
     return Response.json({ error: "allow_retake (boolean) is required" }, { status: 400 });
 
-  const { data, error } = await supabase
-    .from("assignments")
-    .update({ allow_retake: body.allow_retake })
-    .eq("id", body.id)
-    .select()
-    .single();
-  if (error) return Response.json({ error: error.message }, { status: 500 });
-  return Response.json({ assignment: data });
+  const email = body.email?.trim().toLowerCase();
+
+  // Bulk by assignment ids (Quiz Assignments table, checkbox selection).
+  if (Array.isArray(body.ids) && body.ids.length > 0) {
+    const { data, error } = await supabase
+      .from("assignments")
+      .update({ allow_retake: body.allow_retake })
+      .in("id", body.ids)
+      .select("id");
+    if (error) return Response.json({ error: error.message }, { status: 500 });
+    return Response.json({ updated: (data ?? []).length });
+  }
+
+  // One assignment by (email, quiz_id) — e.g. the Candidate Records row
+  // button for a submitted attempt.
+  if (email && body.quiz_id) {
+    const { data, error } = await supabase
+      .from("assignments")
+      .update({ allow_retake: body.allow_retake })
+      .eq("email", email)
+      .eq("quiz_id", body.quiz_id)
+      .select()
+      .single();
+    if (error)
+      return Response.json(
+        { error: error.code === "PGRST116" ? "No assignment found for this email + quiz" : error.message },
+        { status: error.code === "PGRST116" ? 404 : 500 }
+      );
+    return Response.json({ assignment: data });
+  }
+
+  // Bulk by (email, quiz_id) pairs — Candidate Records checkbox selection
+  // over submitted attempts. Unknown pairs are skipped and reported.
+  if (Array.isArray(body.pairs) && body.pairs.length > 0) {
+    let updated = 0;
+    const notFound: string[] = [];
+    for (const pair of body.pairs) {
+      const pairEmail = pair.email?.trim().toLowerCase();
+      if (!pairEmail || !pair.quiz_id) continue;
+      const { data, error } = await supabase
+        .from("assignments")
+        .update({ allow_retake: body.allow_retake })
+        .eq("email", pairEmail)
+        .eq("quiz_id", pair.quiz_id)
+        .select("id");
+      if (error) return Response.json({ error: error.message }, { status: 500 });
+      if ((data ?? []).length > 0) updated++;
+      else notFound.push(`${pairEmail} · ${pair.quiz_id}`);
+    }
+    return Response.json({ updated, notFound });
+  }
+
+  // Single by id (original shape).
+  if (body.id) {
+    const { data, error } = await supabase
+      .from("assignments")
+      .update({ allow_retake: body.allow_retake })
+      .eq("id", body.id)
+      .select()
+      .single();
+    if (error) return Response.json({ error: error.message }, { status: 500 });
+    return Response.json({ assignment: data });
+  }
+  return Response.json(
+    { error: "id, ids, email + quiz_id, or pairs is required" },
+    { status: 400 }
+  );
 }
 
 /**

@@ -152,11 +152,15 @@ export async function POST(req: NextRequest) {
     // ---------------- RESUME an in-progress attempt ----------------
     // Rebuild the question list from the stored question_ids (same set +
     // order as when the exam started — no re-shuffle), restore the snapshot
-    // answers, and compute the remaining time:
-    //   - admin-resumed after termination: remaining continues from the
-    //     termination snapshot (the clock was paused while terminated);
-    //   - plain refresh / tab close: the clock kept running — remaining is
-    //     based on the last progress save (or the attempt start).
+    // answers, and compute the remaining time.
+    //
+    // Clock semantics: the exam clock only runs while the exam page is
+    // open. Every progress save (autosave every 30s + every answer + on
+    // unload via sendBeacon) snapshots the remaining time, and that value
+    // is FROZEN until the candidate returns — so closing the tab (or a
+    // crash) retains the state and the candidate resumes from that point
+    // at any time, with the time they had left. Only pre-snapshot attempts
+    // (created before this feature) fall back to started_at-based elapsed.
     const storedIds = (existing.question_ids ?? []) as string[];
     const { data: storedQuestions, error: qErr } = await supabase
       .from("questions")
@@ -173,20 +177,14 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
 
-    const now = Date.now();
-    const sinceMs = existing.resumed_at
-      ? now - new Date(existing.resumed_at).getTime()
-      : existing.progress_saved_at && existing.remaining_seconds != null
-        ? now - new Date(existing.progress_saved_at).getTime()
-        : null;
-    const baseRemaining =
-      sinceMs != null && existing.remaining_seconds != null
-        ? existing.remaining_seconds
-        : served.reduce((sum, q) => sum + secondsFor(q.difficulty), 0); // no snapshot → full duration - elapsed
-    const elapsedSec = sinceMs != null
-      ? sinceMs / 1000
-      : (now - new Date(existing.started_at).getTime()) / 1000;
-    const remaining = Math.max(0, Math.round(baseRemaining - elapsedSec));
+    const fullDuration = served.reduce((sum, q) => sum + secondsFor(q.difficulty), 0);
+    const remaining =
+      existing.remaining_seconds != null
+        ? Math.max(0, Math.round(existing.remaining_seconds)) // frozen at the last snapshot
+        : Math.max(
+            0,
+            Math.round(fullDuration - (Date.now() - new Date(existing.started_at).getTime()) / 1000)
+          ); // legacy fallback (no snapshot): elapsed since start
 
     const storedCurrent = Number(existing.current_question);
     const currentQuestion =

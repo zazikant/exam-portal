@@ -7,9 +7,11 @@ import { cleanAttemptAnswers } from "@/lib/examShared";
  *
  * Body: { attempt_id, answers, current_question, remaining_seconds }
  *
- * Sent by the candidate page on beforeunload (via sendBeacon), so a refresh
- * or accidental tab close restores the answers and position on the next
- * start — while the clock keeps running (in_progress time is never paused).
+ * Sent by the candidate page on every answer, every 30 seconds (autosave)
+ * and on beforeunload (via sendBeacon). The saved remaining time is FROZEN
+ * until the exam is opened again — so closing the tab (or a crash) retains
+ * the state, and the candidate resumes from that point at any time with
+ * the time they had left (the exam clock only runs while the page is open).
  *
  * Idempotent and deliberately forgiving: saving a submitted or terminated
  * attempt is a no-op (the beacon can land after a terminate/submit raced it).

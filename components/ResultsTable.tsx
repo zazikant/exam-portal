@@ -75,6 +75,69 @@ export default function ResultsTable({
     }
   }
 
+  /** Allow retake for one submitted attempt (via its email + quiz pair). */
+  async function allowRetake(row: Attempt) {
+    if (!row.quiz_id) {
+      alert("This record has no linked quiz, so retake cannot be enabled for it.");
+      return;
+    }
+    if (
+      !confirm(
+        `Allow retake of "${row.quiz_name}" for ${row.candidate_name} (${row.email})?\n\n` +
+          "They can take the quiz again; this attempt stays in the records."
+      )
+    )
+      return;
+    const res = await fetch("/api/assignments", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: row.email, quiz_id: row.quiz_id, allow_retake: true }),
+    });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      alert(json?.error || `Update failed (HTTP ${res.status})`);
+      return;
+    }
+    onChanged();
+  }
+
+  /** Bulk retake for the selected SUBMITTED records (via email + quiz pairs). */
+  async function handleRetakeSelected() {
+    const pairs = Array.from(selected)
+      .map((id) => rows.find((r) => r.id === id))
+      .filter((r): r is Attempt => Boolean(r) && Boolean(r!.submitted_at) && Boolean(r!.quiz_id))
+      .map((r) => ({ email: r.email, quiz_id: r.quiz_id as string }));
+    if (pairs.length === 0) {
+      alert("Select submitted records to allow retakes (in-progress and terminated ones cannot be retaken yet).");
+      return;
+    }
+    if (
+      !confirm(
+        `Allow retake for ${pairs.length} selected record${pairs.length === 1 ? "" : "s"}?\n\n` +
+          "Those candidates can take the quiz again; their earlier attempts stay in the records."
+      )
+    )
+      return;
+    const res = await fetch("/api/assignments", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pairs, allow_retake: true }),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      alert(json?.error || `Update failed (HTTP ${res.status})`);
+      return;
+    }
+    if (json?.notFound?.length > 0) {
+      alert(
+        `Retake enabled for ${json.updated} record(s). ` +
+          `${json.notFound.length} had no current assignment (the quiz was unassigned) — re-assign it first.`
+      );
+    }
+    setSelected(new Set());
+    onChanged();
+  }
+
   const debouncedSearch = useDebounce(search, 300);
 
   // Server-paged fetch — keyed on [page, debouncedSearch, refreshToken].
@@ -377,6 +440,13 @@ export default function ResultsTable({
                 Clear selection
               </button>
               <button
+                onClick={handleRetakeSelected}
+                className="rounded bg-purple-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-purple-700"
+                title="Mark the quizzes for the selected submitted records eligible for retaking"
+              >
+                ↻ Allow Retake ({selected.size})
+              </button>
+              <button
                 onClick={handleDeleteSelected}
                 className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
               >
@@ -518,6 +588,15 @@ export default function ResultsTable({
                       title="Resume this terminated exam — the candidate continues from their snapshot (answers, current question) with the remaining time as of termination"
                     >
                       {resuming === r.id ? "Resuming…" : "▶ Resume"}
+                    </button>
+                  )}
+                  {r.submitted_at && r.quiz_id && (
+                    <button
+                      onClick={() => allowRetake(r)}
+                      className="mr-3 text-xs font-medium text-purple-700 hover:underline"
+                      title={`Mark "${r.quiz_name}" as eligible for retaking by ${r.email}`}
+                    >
+                      ↻ Retake
                     </button>
                   )}
                   <button
