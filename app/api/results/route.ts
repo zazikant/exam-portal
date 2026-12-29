@@ -101,6 +101,41 @@ function filterAttemptsInMemory(
   });
 }
 
+/** PATCH /api/results — {id, resume: true} resumes a TERMINATED exam.
+ *
+ * The candidate continues from the termination snapshot: their answers so
+ * far, the question they were on, and the remaining time as of termination
+ * (the clock is paused while terminated). */
+export async function PATCH(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
+  const body = (await req.json()) as { id?: string; resume?: boolean };
+
+  if (!body.id || body.resume !== true)
+    return Response.json({ error: "id and resume: true are required" }, { status: 400 });
+
+  const { data: attempt, error } = await supabase
+    .from("attempts")
+    .select("id, status, email, quiz_name")
+    .eq("id", body.id)
+    .maybeSingle();
+  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (!attempt) return Response.json({ error: "Attempt not found" }, { status: 404 });
+  if (attempt.status !== "terminated")
+    return Response.json(
+      { error: "Only terminated exams can be resumed (this one is " + (attempt.status ?? "in_progress") + ")" },
+      { status: 400 }
+    );
+
+  const { data: updated, error: updateError } = await supabase
+    .from("attempts")
+    .update({ status: "in_progress", resumed_at: new Date().toISOString() })
+    .eq("id", body.id)
+    .select()
+    .single();
+  if (updateError) return Response.json({ error: updateError.message }, { status: 500 });
+  return Response.json({ attempt: updated, resumed: true });
+}
+
 /** DELETE /api/results — {id} or {ids}. */
 export async function DELETE(req: NextRequest) {
   if (!isAdminRequest(req)) return unauthorized();

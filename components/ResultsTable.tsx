@@ -32,6 +32,7 @@ export default function ResultsTable({
   const [exporting, setExporting] = useState(false);
   // Multi-select for bulk delete (ids accumulate across pages).
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [resuming, setResuming] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
   function toggleSelected(id: string) {
@@ -41,6 +42,37 @@ export default function ResultsTable({
       else next.add(id);
       return next;
     });
+  }
+
+  /** Admin resume of a terminated exam — the candidate continues from their
+   * snapshot (answers, current question) with the remaining time as of
+   * termination. */
+  async function resumeAttempt(row: Attempt) {
+    if (
+      !confirm(
+        `Resume the terminated exam for "${row.candidate_name}" (${row.quiz_name})?\n\n` +
+          "They continue exactly where they left off — same questions, their saved answers, and the remaining time as of termination."
+      )
+    )
+      return;
+    setResuming(row.id);
+    try {
+      const res = await fetch("/api/results", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: row.id, resume: true }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        alert(json?.error || `Resume failed (HTTP ${res.status})`);
+        return;
+      }
+      onChanged();
+    } catch {
+      alert("Network error — please try again");
+    } finally {
+      setResuming(null);
+    }
   }
 
   const debouncedSearch = useDebounce(search, 300);
@@ -461,6 +493,13 @@ export default function ResultsTable({
                     >
                       {r.passed ? "PASSED" : "FAILED"}
                     </span>
+                  ) : r.status === "terminated" ? (
+                    <span
+                      className="rounded bg-orange-100 px-1.5 py-0.5 text-[11px] font-semibold text-orange-700"
+                      title={`Terminated ${r.terminated_at ? new Date(r.terminated_at).toLocaleString() : ""} — the candidate left the exam tab`}
+                    >
+                      TERMINATED
+                    </span>
                   ) : (
                     <span className="rounded bg-yellow-100 px-1.5 py-0.5 text-[11px] font-semibold text-yellow-700">
                       IN PROGRESS
@@ -471,6 +510,16 @@ export default function ResultsTable({
                   {r.submitted_at ? new Date(r.submitted_at).toLocaleString() : "—"}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-right">
+                  {r.status === "terminated" && !r.submitted_at && (
+                    <button
+                      onClick={() => resumeAttempt(r)}
+                      disabled={resuming === r.id}
+                      className="mr-3 text-xs font-medium text-orange-600 hover:underline disabled:opacity-50"
+                      title="Resume this terminated exam — the candidate continues from their snapshot (answers, current question) with the remaining time as of termination"
+                    >
+                      {resuming === r.id ? "Resuming…" : "▶ Resume"}
+                    </button>
+                  )}
                   <button
                     onClick={() => exportDetailedReport([r.id])}
                     disabled={exporting}

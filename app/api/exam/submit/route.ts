@@ -29,6 +29,14 @@ export async function POST(req: NextRequest) {
   if (attemptError) return Response.json({ error: attemptError.message }, { status: 500 });
   if (!attempt) return Response.json({ error: "Attempt not found" }, { status: 404 });
 
+  // A terminated exam must be resumed by the administrator before it can be
+  // submitted (the snapshot answers are kept for the resume).
+  if (attempt.status === "terminated")
+    return Response.json(
+      { error: "This exam was terminated. Please contact the administrator to resume it." },
+      { status: 403 }
+    );
+
   const questionIds = (attempt.question_ids ?? []) as string[];
   if (questionIds.length === 0)
     return Response.json({ error: "Attempt has no questions recorded" }, { status: 400 });
@@ -77,6 +85,7 @@ export async function POST(req: NextRequest) {
       marks_obtained,
       passed,
       submitted_at: new Date().toISOString(),
+      status: "submitted",
     })
     .eq("id", attempt_id)
     .select()

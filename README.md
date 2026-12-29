@@ -81,6 +81,37 @@ Records tab, each a CSV with one row per question:
 Columns: candidate, email, phone, quiz, submitted at, result, marks, Q#,
 difficulty, question, their answer, correct answer, outcome, Q marks.
 
+## Anti-cheat: copy protection + tab-switch termination + admin resume
+
+See [`EXAM_TERMINATE_RESUME.sql`](EXAM_TERMINATE_RESUME.sql) (applied to
+production). Attempt lifecycle:
+`in_progress → terminated → (admin resume) → submitted`.
+
+**Copy protection** (exam page, while an exam is active): text selection,
+copy, cut, paste, right-click, drag and Ctrl/⌘+C/X/V/A are all blocked on
+the question and options (`select-none` + document-level event listeners).
+
+**Tab-switch termination**: when the exam tab loses visibility (new tab,
+tab switch, minimize) the client immediately terminates the exam via
+`POST /api/exam/terminate` and shows a blocking modal. Refresh and tab
+close are excluded (a `beforeunload` guard) — those instead snapshot
+progress via `sendBeacon → POST /api/exam/save`, so a refresh restores the
+same questions, the saved answers and the running clock (in-progress time
+is never paused; `/api/exam/start` reuses the existing attempt instead of
+creating a duplicate).
+
+**Termination snapshot**: answers so far, the current question and the
+remaining time. A terminated exam cannot be started or submitted (403) —
+the card shows TERMINATED on the candidate portal.
+
+**Admin resume**: the terminated row in the Candidate Records tab shows a
+TERMINATED badge + a **▶ Resume** button (`PATCH /api/results {id, resume:
+true}`). The candidate then continues from the snapshot — same questions,
+their saved answers, the question they were on — with the remaining time
+as of termination (the clock is paused while terminated). In per-question
+mode the current question's countdown continues from its remaining time.
+
+
 Other API additions: `PATCH /api/quizzes {id, is_default}` (toggle default),
 `search_quizzes` now returns `is_default`, and all bulk `{ids}` params are
 validated with `Array.isArray` (a malformed payload gets a clean 400, never

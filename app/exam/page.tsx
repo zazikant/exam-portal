@@ -52,6 +52,9 @@ function ExamApp() {
   const [current, setCurrent] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  // Anti-cheat: set when the exam tab lost visibility — blocks the exam UI
+  // with a termination modal until the admin resumes it.
+  const [terminated, setTerminated] = useState(false);
 
   // Result
   const [result, setResult] = useState<ExamSubmitResponse | null>(null);
@@ -63,6 +66,14 @@ function ExamApp() {
   const submittedRef = useRef(false);
   // Absolute end-timestamp of the active countdown (whole exam or current question).
   const endsAtRef = useRef(0);
+  // Anti-cheat refs — read inside document-level listeners.
+  const secondsLeftRef = useRef(0);
+  const currentRef = useRef(0);
+  const terminatedRef = useRef(false);
+  const unloadingRef = useRef(false);
+  // One-shot: per-question mode resume — remaining seconds of the snapshot's
+  // current question (used the first time that question is armed).
+  const resumeQRemainingRef = useRef<number | null>(null);
 
   useEffect(() => {
     answersRef.current = answers;
@@ -70,6 +81,15 @@ function ExamApp() {
   useEffect(() => {
     attemptIdRef.current = attemptId;
   }, [attemptId]);
+  useEffect(() => {
+    secondsLeftRef.current = secondsLeft;
+  }, [secondsLeft]);
+  useEffect(() => {
+    currentRef.current = current;
+  }, [current]);
+  useEffect(() => {
+    terminatedRef.current = terminated;
+  }, [terminated]);
 
   // Prefill email from ?email= (e.g. redirected from /register).
   useEffect(() => {
@@ -81,7 +101,7 @@ function ExamApp() {
   }, [params]);
 
   const submitExam = useCallback(async () => {
-    if (submittedRef.current) return;
+    if (submittedRef.current || terminatedRef.current) return;
     submittedRef.current = true;
     setSubmitting(true);
     try {
@@ -129,13 +149,19 @@ function ExamApp() {
   }
 
   // Per-question mode: arm a fresh countdown whenever the current question changes
-  // (covers the first question too, when the exam starts).
+  // (covers the first question too, when the exam starts, and a resumed exam's
+  // snapshot question — which continues from its remaining time, not the full
+  // duration).
   useEffect(() => {
     if (step !== "exam" || timerMode !== "per_question") return;
     const q = questions[current];
     if (!q) return;
-    endsAtRef.current = Date.now() + q.duration_seconds * 1000;
-    queueMicrotask(() => setSecondsLeft(q.duration_seconds));
+    const resumeRemaining = resumeQRemainingRef.current;
+    resumeQRemainingRef.current = null;
+    const duration =
+      resumeRemaining != null ? Math.max(0, Math.round(resumeRemaining)) : q.duration_seconds;
+    endsAtRef.current = Date.now() + duration * 1000;
+    queueMicrotask(() => setSecondsLeft(duration));
   }, [step, timerMode, current, questions]);
 
   // Total mode: arm the whole-exam countdown when the exam starts.
@@ -144,6 +170,91 @@ function ExamApp() {
     endsAtRef.current = Date.now() + examTotalSeconds * 1000;
     queueMicrotask(() => setSecondsLeft(examTotalSeconds));
   }, [step, timerMode, examTotalSeconds]);
+
+  // ---------------------------------------------------------------------
+  // Anti-cheat (active while an exam is in progress):
+  //   1. No copying / cutting / pasting / selecting / right-click / dragging
+  //      of the question or options (plus Ctrl+C/X/V/A).
+  //   2. Leaving the exam tab (new tab, tab switch, minimize) terminates the
+  //      exam immediately — a snapshot (answers, current question, remaining
+  //      time) is stored so the ADMIN can resume it later.
+  //   3. A refresh or tab close does NOT terminate — instead a progress
+  //      snapshot is sent via sendBeacon so the exam restores on return
+  //      (the clock keeps running; in-progress time is never paused).
+  // ---------------------------------------------------------------------
+  useEffect(() => {
+    if (step !== "exam") return;
+
+    const prevent = (e: Event) => e.preventDefault();
+    const onKeyDown = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && ["c", "x", "v", "a"].includes(k)) e.preventDefault();
+    };
+
+    const snapshotBody = () =>
+      JSON.stringify({
+        attempt_id: attemptIdRef.current,
+        answers: answersRef.current,
+        current_question: currentRef.current + 1,
+        remaining_seconds: Math.max(0, secondsLeftRef.current),
+      });
+
+    const terminateExam = async () => {
+      if (terminatedRef.current || submittedRef.current || !attemptIdRef.current) return;
+      terminatedRef.current = true; // set first — visibilitychange can re-fire
+      try {
+        // keepalive: the request must survive the page going hidden.
+        await fetch("/api/exam/terminate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: snapshotBody(),
+          keepalive: true,
+        });
+      } catch {
+        // Even if the call fails, block the exam — the admin can still resume.
+      }
+      setTerminated(true);
+    };
+
+    const onVisibilityChange = () => {
+      // Refresh / close fire beforeunload first — those snapshot instead.
+      if (document.visibilityState === "hidden" && !unloadingRef.current) {
+        void terminateExam();
+      }
+    };
+
+    const onBeforeUnload = () => {
+      unloadingRef.current = true;
+      if (!terminatedRef.current && !submittedRef.current && attemptIdRef.current) {
+        navigator.sendBeacon(
+          "/api/exam/save",
+          new Blob([snapshotBody()], { type: "application/json" })
+        );
+      }
+    };
+
+    document.addEventListener("copy", prevent);
+    document.addEventListener("cut", prevent);
+    document.addEventListener("paste", prevent);
+    document.addEventListener("selectstart", prevent);
+    document.addEventListener("dragstart", prevent);
+    document.addEventListener("contextmenu", prevent);
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("beforeunload", onBeforeUnload);
+
+    return () => {
+      document.removeEventListener("copy", prevent);
+      document.removeEventListener("cut", prevent);
+      document.removeEventListener("paste", prevent);
+      document.removeEventListener("selectstart", prevent);
+      document.removeEventListener("dragstart", prevent);
+      document.removeEventListener("contextmenu", prevent);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [step]);
 
   // Shared 1s countdown. At zero: auto-submit (total mode) or auto-advance
   // (per-question mode; advancing off the last question submits).
@@ -198,9 +309,11 @@ function ExamApp() {
     }
   }
 
-  /** Start the exam for a chosen quiz card. */
+  /** Start the exam for a chosen quiz card (or resume an existing attempt —
+   * a refresh restores the served questions + snapshot answers, and an
+   * admin-resumed exam continues from the termination snapshot). */
   async function startCard(card: ExamCard) {
-    if (card.status === "completed") return;
+    if (card.status === "completed" || card.status === "terminated") return;
     if (card.question_count === 0) {
       alert("This quiz has no questions yet. Please contact the administrator.");
       return;
@@ -220,14 +333,26 @@ function ExamApp() {
       }
       const data = json as ExamStartResponse;
       submittedRef.current = false;
+      terminatedRef.current = false;
+      setTerminated(false);
       setAttemptId(data.attempt_id);
       attemptIdRef.current = data.attempt_id;
       setQuizName(data.quiz_name);
       setTimerMode(data.timer_mode);
       setQuestions(data.questions);
-      setAnswers({});
-      setCurrent(0);
       setPendingAfter(data.pending_after ?? 0);
+      if (data.resumed) {
+        // Restore the snapshot: their answers, position, and (per-question
+        // mode) the current question's remaining time. For total mode the
+        // server sends the remaining seconds as duration_seconds.
+        setAnswers(data.stored_answers ?? {});
+        setCurrent(Math.max(0, (data.current_question ?? 1) - 1));
+        resumeQRemainingRef.current = data.current_question_remaining ?? null;
+      } else {
+        setAnswers({});
+        setCurrent(0);
+        resumeQRemainingRef.current = null;
+      }
       setExamTotalSeconds(data.duration_seconds);
       setStep("exam");
     } catch {
@@ -354,12 +479,13 @@ function ExamApp() {
             {!cardsLoading &&
               cards.map((card) => {
                 const completed = card.status === "completed";
+                const wasTerminated = card.status === "terminated";
                 const notReady = card.question_count === 0;
                 return (
                   <div
                     key={card.quiz_id}
                     className={`flex flex-col rounded-lg border border-gray-200 bg-white p-5 shadow-sm ${
-                      completed ? "opacity-75" : ""
+                      completed || wasTerminated ? "opacity-75" : ""
                     }`}
                   >
                     <h3 className="mb-1 text-sm font-semibold text-gray-900">
@@ -393,6 +519,16 @@ function ExamApp() {
                           {card.passed ? "PASSED" : "FAILED"} · COMPLETED
                         </span>
                       </div>
+                    ) : wasTerminated ? (
+                      <div className="mt-auto">
+                        <span className="inline-block rounded bg-orange-100 px-1.5 py-0.5 text-[11px] font-semibold text-orange-700">
+                          TERMINATED
+                        </span>
+                        <p className="mt-1 text-[11px] text-gray-500">
+                          You left the exam tab, so the exam was terminated. Your answers are
+                          saved — contact the administrator to resume.
+                        </p>
+                      </div>
                     ) : (
                       <button
                         onClick={() => startCard(card)}
@@ -411,7 +547,7 @@ function ExamApp() {
       )}
 
       {step === "exam" && questions.length > 0 && (
-        <div>
+        <div className="select-none">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2.5 sm:px-4 sm:py-3">
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-gray-900">{quizName}</p>
@@ -428,6 +564,11 @@ function ExamApp() {
               {mm}:{ss}
             </div>
           </div>
+
+          <p className="mb-2 text-center text-[10px] italic text-gray-400 sm:text-[11px]">
+            Copying, pasting and leaving this tab are disabled — leaving the tab terminates the
+            exam.
+          </p>
 
           {/* progress bar — one question at a time, no clickable palette */}
           <div className="mb-4 h-1.5 w-full overflow-hidden rounded-full bg-gray-200">
@@ -518,6 +659,34 @@ function ExamApp() {
               </button>
             )}
           </div>
+
+          {/* Anti-cheat: the exam tab lost visibility — terminated. The admin
+              can resume it from the Candidate Records tab (snapshot preserved). */}
+          {terminated && (
+            <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4">
+              <div className="w-full max-w-md rounded-lg bg-white p-6 text-center shadow-xl">
+                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-red-100 text-2xl">
+                  🚫
+                </div>
+                <h2 className="text-base font-semibold text-gray-900">Exam Terminated</h2>
+                <p className="mt-2 text-sm leading-relaxed text-gray-600">
+                  You left the exam tab, so the exam was terminated automatically. Your answers
+                  up to this point and the remaining time have been saved.
+                </p>
+                <p className="mt-2 text-sm font-medium text-gray-700">
+                  Please contact the administrator to resume the exam.
+                </p>
+                <div className="mt-6 flex justify-center gap-2">
+                  <button
+                    onClick={() => void backToExams()}
+                    className="rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+                  >
+                    ← Back to My Exams
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

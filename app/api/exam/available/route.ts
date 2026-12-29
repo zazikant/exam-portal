@@ -39,17 +39,24 @@ export async function GET(req: NextRequest) {
     .order("created_at", { ascending: true });
   if (aErr) return Response.json({ error: aErr.message }, { status: 500 });
 
-  // Completed attempts for this email (latest per quiz wins).
+  // Completed attempts for this email (latest per quiz wins), plus any
+  // TERMINATED attempts (anti-cheat) — those cards show as blocked until an
+  // admin resumes them.
   const { data: attempts, error: atErr } = await supabase
     .from("attempts")
-    .select("quiz_id, marks_obtained, total_marks, passed")
+    .select("quiz_id, marks_obtained, total_marks, passed, submitted_at, status")
     .eq("email", email)
-    .not("submitted_at", "is", null)
-    .order("submitted_at", { ascending: false });
+    .order("started_at", { ascending: false });
   if (atErr) return Response.json({ error: atErr.message }, { status: 500 });
-  const completed = new Map(
-    (attempts ?? []).map((a) => [a.quiz_id as string, a])
-  );
+  const completed = new Map<string, (typeof attempts)[number]>();
+  const terminatedQuizzes = new Set<string>();
+  for (const a of attempts ?? []) {
+    if (a.submitted_at) {
+      if (!completed.has(a.quiz_id as string)) completed.set(a.quiz_id as string, a);
+    } else if (a.status === "terminated") {
+      terminatedQuizzes.add(a.quiz_id as string);
+    }
+  }
 
   // Live question counts for the candidate's quizzes (many-to-many links).
   const quizIds = new Set<string>();
@@ -79,6 +86,7 @@ export async function GET(req: NextRequest) {
     if (cardMap.has(quiz_id)) return;
     const done = completed.get(quiz_id);
     const isCompleted = Boolean(done) && !allow_retake;
+    const isTerminated = !isCompleted && terminatedQuizzes.has(quiz_id);
     cardMap.set(quiz_id, {
       quiz_id,
       quiz_name: quiz.quiz_name ?? "(deleted quiz)",
@@ -87,7 +95,7 @@ export async function GET(req: NextRequest) {
       timer_mode: (quiz.timer_mode === "per_question" ? "per_question" : "total") as ExamCard["timer_mode"],
       question_count: counts.get(quiz_id) ?? 0,
       source,
-      status: isCompleted ? "completed" : "pending",
+      status: isCompleted ? "completed" : isTerminated ? "terminated" : "pending",
       ...(done
         ? {
             marks_obtained: done.marks_obtained,

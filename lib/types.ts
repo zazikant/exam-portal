@@ -68,6 +68,9 @@ export interface Assignment {
   created_at: string;
 }
 
+/** Attempt lifecycle (anti-cheat): in_progress → terminated → (admin resume) → submitted. */
+export type AttemptStatus = "in_progress" | "terminated" | "submitted";
+
 /** A quiz card shown to a candidate on the "my exams" screen. */
 export interface ExamCard {
   quiz_id: string;
@@ -77,7 +80,7 @@ export interface ExamCard {
   timer_mode: TimerMode;
   question_count: number;
   source: "assigned" | "default";
-  status: "pending" | "completed";
+  status: "pending" | "completed" | "terminated";
   marks_obtained?: number;
   total_marks?: number;
   passed?: boolean;
@@ -97,6 +100,12 @@ export interface Attempt {
   passed: boolean;
   started_at: string;
   submitted_at: string | null;
+  // Lifecycle + termination snapshot (EXAM_TERMINATE_RESUME.sql)
+  status?: AttemptStatus;
+  terminated_at?: string | null;
+  resumed_at?: string | null;
+  remaining_seconds?: number | null;
+  current_question?: number | null;
 }
 
 /** Question shape served to the candidate (never includes the correct answer). */
@@ -120,6 +129,13 @@ export interface ExamStartResponse {
   duration_seconds: number; // whole-exam timer (total mode)
   pending_after: number; // exams still assigned to this email after this one
   questions: ExamQuestion[];
+  // Present when an existing attempt is being resumed (refresh, or after the
+  // admin resumed a terminated exam): the snapshot restores the candidate's
+  // answers, position and remaining time.
+  resumed?: boolean;
+  stored_answers?: Record<string, number>;
+  current_question?: number; // 1-based position as of the snapshot
+  current_question_remaining?: number; // per_question mode: the current question's remaining seconds
 }
 
 /** Response of POST /api/exam/submit. */

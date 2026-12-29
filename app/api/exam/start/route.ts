@@ -108,6 +108,120 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // ---------------------------------------------------------------------
+  // Existing attempt for this (email, quiz)? Never create a duplicate —
+  // either RESUME it (refresh / admin-resumed after termination) or block
+  // it (terminated, waiting for the admin to resume).
+  // ---------------------------------------------------------------------
+  const { data: existing, error: exErr } = await supabase
+    .from("attempts")
+    .select("*")
+    .eq("email", email)
+    .eq("quiz_id", quiz_id)
+    .in("status", ["in_progress", "terminated"])
+    .order("started_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (exErr) return Response.json({ error: exErr.message }, { status: 500 });
+
+  if (existing && existing.status === "terminated") {
+    return Response.json(
+      {
+        error:
+          "This exam was terminated because you left the exam tab. Please contact the administrator to resume it.",
+      },
+      { status: 403 }
+    );
+  }
+
+  // Global difficulty timings: seconds per question by difficulty.
+  const { data: settings, error: sError } = await supabase
+    .from("app_settings")
+    .select("easy_seconds, medium_seconds, hard_seconds")
+    .eq("id", 1)
+    .maybeSingle();
+  if (sError) return Response.json({ error: sError.message }, { status: 500 });
+  const secondsFor = (difficulty: string): number => {
+    if (!settings) return 60;
+    if (difficulty === "Easy") return settings.easy_seconds;
+    if (difficulty === "Hard") return settings.hard_seconds;
+    return settings.medium_seconds;
+  };
+
+  if (existing) {
+    // ---------------- RESUME an in-progress attempt ----------------
+    // Rebuild the question list from the stored question_ids (same set +
+    // order as when the exam started — no re-shuffle), restore the snapshot
+    // answers, and compute the remaining time:
+    //   - admin-resumed after termination: remaining continues from the
+    //     termination snapshot (the clock was paused while terminated);
+    //   - plain refresh / tab close: the clock kept running — remaining is
+    //     based on the last progress save (or the attempt start).
+    const storedIds = (existing.question_ids ?? []) as string[];
+    const { data: storedQuestions, error: qErr } = await supabase
+      .from("questions")
+      .select("*")
+      .in("id", storedIds.length > 0 ? storedIds : ["00000000-0000-0000-0000-000000000000"]);
+    if (qErr) return Response.json({ error: qErr.message }, { status: 500 });
+    const byId = new Map((storedQuestions ?? []).map((q) => [q.id as string, q]));
+    const served = storedIds
+      .map((id) => byId.get(id))
+      .filter((q): q is NonNullable<typeof q> => Boolean(q)); // deleted-since questions drop out
+    if (served.length === 0)
+      return Response.json(
+        { error: "The questions for this exam are no longer available. Please contact the administrator." },
+        { status: 400 }
+      );
+
+    const now = Date.now();
+    const sinceMs = existing.resumed_at
+      ? now - new Date(existing.resumed_at).getTime()
+      : existing.progress_saved_at && existing.remaining_seconds != null
+        ? now - new Date(existing.progress_saved_at).getTime()
+        : null;
+    const baseRemaining =
+      sinceMs != null && existing.remaining_seconds != null
+        ? existing.remaining_seconds
+        : served.reduce((sum, q) => sum + secondsFor(q.difficulty), 0); // no snapshot → full duration - elapsed
+    const elapsedSec = sinceMs != null
+      ? sinceMs / 1000
+      : (now - new Date(existing.started_at).getTime()) / 1000;
+    const remaining = Math.max(0, Math.round(baseRemaining - elapsedSec));
+
+    const storedCurrent = Number(existing.current_question);
+    const currentQuestion =
+      Number.isInteger(storedCurrent) && storedCurrent >= 1 && storedCurrent <= served.length
+        ? storedCurrent
+        : 1;
+
+    return Response.json({
+      attempt_id: existing.id,
+      quiz_name: quiz.quiz_name,
+      total_questions: served.length,
+      passing_marks: existing.passing_marks,
+      passing_percent: quiz.passing_percent ?? 40,
+      timer_mode: (quiz.timer_mode ?? "total") as "total" | "per_question",
+      total_marks: existing.total_marks,
+      duration_seconds: remaining, // total mode: client arms the timer from this
+      pending_after,
+      questions: served.map((q) => ({
+        id: q.id,
+        question_text: q.question_text,
+        options: [q.option_1, q.option_2, q.option_3, q.option_4, q.option_5, q.option_6, q.option_7, q.option_8]
+          .map((o) => (o ?? "").trim())
+          .filter((o) => o !== ""),
+        marks: q.total_marks ?? 1,
+        duration_seconds: secondsFor(q.difficulty),
+      })),
+      resumed: true,
+      stored_answers: (existing.answers ?? {}) as Record<string, number>,
+      current_question: currentQuestion,
+      ...(quiz.timer_mode === "per_question"
+        ? { current_question_remaining: remaining }
+        : {}),
+    });
+  }
+
   // Questions for this quiz via the many-to-many link table.
   const { data: links, error: lError } = await supabase
     .from("question_quizzes")
@@ -162,20 +276,6 @@ export async function POST(req: NextRequest) {
       .slice(0, selectCount);
   }
 
-  // Global difficulty timings: seconds per question by difficulty.
-  const { data: settings, error: sError } = await supabase
-    .from("app_settings")
-    .select("easy_seconds, medium_seconds, hard_seconds")
-    .eq("id", 1)
-    .maybeSingle();
-  if (sError) return Response.json({ error: sError.message }, { status: 500 });
-  const secondsFor = (difficulty: string): number => {
-    if (!settings) return 60;
-    if (difficulty === "Easy") return settings.easy_seconds;
-    if (difficulty === "Hard") return settings.hard_seconds;
-    return settings.medium_seconds;
-  };
-
   const total_marks = served.reduce((sum, q) => sum + (q.total_marks ?? 1), 0);
   const duration_seconds = served.reduce((sum, q) => sum + secondsFor(q.difficulty), 0);
   // Passing threshold in marks, computed from the quiz's passing percentage.
@@ -194,6 +294,7 @@ export async function POST(req: NextRequest) {
       answers: {},
       total_marks,
       passing_marks,
+      status: "in_progress",
     })
     .select("id")
     .single();
