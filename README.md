@@ -30,3 +30,38 @@ RPCs (all `STABLE SECURITY DEFINER`, pinned `search_path`):
 Sort orders use the `id` UUID as a tie-breaker so rows never drift across
 page boundaries when timestamps collide.
 
+## Default Quizzes + bulk operations
+
+See [`DEFAULT_QUIZZES.sql`](DEFAULT_QUIZZES.sql) for the DDL (already applied
+to the production database).
+
+**Default Quiz** — toggle it per-row in the Quizzes tab (★/☆ button, left of
+Edit). A default quiz is auto-assigned to **every** candidate email the
+moment it hits the system (`/api/exam/register`, `/api/exam/login`,
+`/api/exam/available`) via the `sync_default_assignments(email)` RPC —
+unless the admin explicitly unassigned that quiz for that email, which is
+recorded in `assignment_revocations` so it never silently comes back.
+Manually re-assigning (Assign Quiz modal) clears the revocation. Deleting a
+candidate resets their revocations, so a re-registered same email starts
+fresh. Multiple defaults are allowed.
+
+**Bulk selection** — every admin table now has a checkbox column with
+select-all (page-scoped; ids accumulate across pages) and a bulk action:
+
+| Table | Bulk action | API |
+|---|---|---|
+| Candidates | Delete Selected (also removes their assignments) | `DELETE /api/candidates {ids}` |
+| Quiz Assignments | Unassign Selected (default quizzes get revoked for that email) | `DELETE /api/assignments {ids}` |
+| Candidate Records | Delete Selected | `DELETE /api/results {ids}` |
+| Quizzes | Delete Selected (orphaned questions cleaned up) | `DELETE /api/quizzes {ids}` |
+| Question Bank | Delete Selected | `DELETE /api/questions {ids}` |
+
+**Assign Quiz modal** — searchable quiz list (filter by name) with a
+scrollable checkbox list, so large quiz libraries stay easy to pick from.
+
+Other API additions: `PATCH /api/quizzes {id, is_default}` (toggle default),
+`search_quizzes` now returns `is_default`, and all bulk `{ids}` params are
+validated with `Array.isArray` (a malformed payload gets a clean 400, never
+a 500).
+
+

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Quiz } from "@/lib/types";
 
 /** Assign one or more quizzes to a candidate email (shared by Candidates + Assignments). */
@@ -16,6 +16,7 @@ export default function AssignQuizModal({
   onSaved: () => void;
 }) {
   const [email, setEmail] = useState(initialEmail ?? "");
+  const [quizSearch, setQuizSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -28,6 +29,13 @@ export default function AssignQuizModal({
       return next;
     });
   }
+
+  // Search filter — matches the quiz name (case-insensitive substring).
+  const query = quizSearch.trim().toLowerCase();
+  const visible = useMemo(
+    () => (query ? quizzes.filter((z) => z.quiz_name.toLowerCase().includes(query)) : quizzes),
+    [quizzes, query]
+  );
 
   async function save() {
     setSaving(true);
@@ -80,8 +88,27 @@ export default function AssignQuizModal({
             <span className="mb-1 block text-xs font-medium text-gray-600">
               Quizzes to assign (multiple allowed)
             </span>
+            {/* Search box — sticks above the scrollable quiz list */}
+            <div className="sticky top-0 z-10 mb-2 bg-white pb-1">
+              <input
+                className={inputCls}
+                value={quizSearch}
+                onChange={(e) => setQuizSearch(e.target.value)}
+                placeholder={`Search ${quizzes.length} quizzes…`}
+              />
+              {query && (
+                <span className="mt-1 block text-[11px] text-gray-400">
+                  {visible.length} of {quizzes.length} quizzes match
+                </span>
+              )}
+            </div>
             <div className="max-h-64 space-y-1.5 overflow-y-auto rounded border border-gray-200 p-2">
-              {quizzes.map((z) => (
+              {visible.length === 0 && (
+                <p className="px-2 py-4 text-center text-xs text-gray-400">
+                  No quizzes match &ldquo;{quizSearch.trim()}&rdquo;.
+                </p>
+              )}
+              {visible.map((z) => (
                 <label
                   key={z.id}
                   className={`flex cursor-pointer items-start gap-2 rounded border px-2.5 py-2 text-xs ${
@@ -99,6 +126,9 @@ export default function AssignQuizModal({
                     <span className="text-gray-500">
                       {z.total_questions} questions · passing {z.passing_percent}% ·{" "}
                       {z.timer_mode === "per_question" ? "timed per question" : "total time"}
+                      {z.is_default && (
+                        <span className="ml-1 font-semibold text-amber-600">· default</span>
+                      )}
                       {(z.question_count ?? 0) === 0 && (
                         <span className="ml-1 font-semibold text-red-500">· no questions yet</span>
                       )}

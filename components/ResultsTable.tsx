@@ -30,7 +30,18 @@ export default function ResultsTable({
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [exporting, setExporting] = useState(false);
+  // Multi-select for bulk delete (ids accumulate across pages).
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [, startTransition] = useTransition();
+
+  function toggleSelected(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   const debouncedSearch = useDebounce(search, 300);
 
@@ -85,6 +96,30 @@ export default function ResultsTable({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: row.id }),
     });
+    onChanged();
+  }
+
+  async function handleDeleteSelected() {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    if (
+      !confirm(
+        `Delete ${ids.length} selected record${ids.length === 1 ? "" : "s"}?\n\n` +
+          "In-progress attempts are deleted too. This cannot be undone."
+      )
+    )
+      return;
+    const res = await fetch("/api/results", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      alert(json?.error || `Delete failed (HTTP ${res.status})`);
+      return;
+    }
+    setSelected(new Set());
     onChanged();
   }
 
@@ -181,6 +216,8 @@ export default function ResultsTable({
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const query = debouncedSearch.trim();
+  const pageIds = rows.map((r) => r.id);
+  const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
 
   return (
     <div>
@@ -196,8 +233,27 @@ export default function ResultsTable({
         />
         <span className="text-xs text-gray-500">
           {loading ? "Searching…" : `${total} record${total === 1 ? "" : "s"}`}
+          {selected.size > 0 && (
+            <span className="ml-1 font-semibold text-blue-600">· {selected.size} selected</span>
+          )}
         </span>
         <div className="ml-auto flex gap-2">
+          {selected.size > 0 && (
+            <>
+              <button
+                onClick={() => setSelected(new Set())}
+                className="rounded border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+              >
+                Clear selection
+              </button>
+              <button
+                onClick={handleDeleteSelected}
+                className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+              >
+                🗑 Delete Selected ({selected.size})
+              </button>
+            </>
+          )}
           <button
             onClick={exportCsv}
             disabled={exporting || total === 0}
@@ -218,6 +274,21 @@ export default function ResultsTable({
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
+              <th className="w-10 px-3 py-2">
+                <input
+                  type="checkbox"
+                  aria-label="Select all records on this page"
+                  checked={allOnPageSelected}
+                  onChange={(e) =>
+                    setSelected((prev) => {
+                      const next = new Set(prev);
+                      if (e.target.checked) pageIds.forEach((id) => next.add(id));
+                      else pageIds.forEach((id) => next.delete(id));
+                      return next;
+                    })
+                  }
+                />
+              </th>
               <th className="px-3 py-2">Candidate Name</th>
               <th className="px-3 py-2">Email</th>
               <th className="px-3 py-2">Phone Number</th>
@@ -231,14 +302,14 @@ export default function ResultsTable({
           <tbody>
             {loading && rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-3 py-8 text-center text-sm text-gray-400">
+                <td colSpan={9} className="px-3 py-8 text-center text-sm text-gray-400">
                   Loading…
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-3 py-8 text-center text-sm text-gray-400">
+                <td colSpan={9} className="px-3 py-8 text-center text-sm text-gray-400">
                   {query
                     ? "No records match your search."
                     : "No candidate records yet. Records appear here after a candidate completes an exam."}
@@ -246,7 +317,20 @@ export default function ResultsTable({
               </tr>
             )}
             {rows.map((r) => (
-              <tr key={r.id} className="border-b border-gray-100 text-gray-700 hover:bg-gray-50">
+              <tr
+                key={r.id}
+                className={`border-b border-gray-100 text-gray-700 hover:bg-gray-50 ${
+                  selected.has(r.id) ? "bg-blue-50/60" : ""
+                }`}
+              >
+                <td className="px-3 py-2">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select record: ${r.candidate_name} — ${r.quiz_name}`}
+                    checked={selected.has(r.id)}
+                    onChange={() => toggleSelected(r.id)}
+                  />
+                </td>
                 <td className="px-3 py-2 font-medium text-gray-900">{r.candidate_name}</td>
                 <td className="px-3 py-2">{r.email}</td>
                 <td className="px-3 py-2">{r.phone ?? "—"}</td>

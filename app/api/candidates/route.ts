@@ -149,19 +149,43 @@ export async function PUT(req: NextRequest) {
   return Response.json({ candidate: data });
 }
 
-/** DELETE /api/candidates — {id}. Optionally cascade assignments; results are kept. */
+/**
+ * DELETE /api/candidates — {id} or {ids}. Assignments and default-quiz
+ * revocations for the deleted candidates' emails are removed so the email no
+ * longer matches anything. Result records (attempts) are kept.
+ */
 export async function DELETE(req: NextRequest) {
   if (!isAdminRequest(req)) return unauthorized();
-  const body = (await req.json()) as { id?: string; email?: string; cascade?: boolean };
-  const email = body.email?.trim().toLowerCase();
+  const body = (await req.json()) as { id?: string; ids?: string[]; email?: string; cascade?: boolean };
 
-  if (body.id) {
-    if (email && body.cascade) {
-      await supabase.from("assignments").delete().eq("email", email);
-    }
-    const { error } = await supabase.from("candidates").delete().eq("id", body.id);
-    if (error) return Response.json({ error: error.message }, { status: 500 });
-    return Response.json({ deleted: true });
+  const ids =
+    Array.isArray(body.ids) && body.ids.length > 0
+      ? body.ids
+      : typeof body.id === "string" && body.id
+        ? [body.id]
+        : [];
+  if (ids.length === 0) return Response.json({ error: "id or ids is required" }, { status: 400 });
+
+  // Resolve emails first (bulk delete unassigns everything for them too).
+  const { data: rows, error: fErr } = await supabase
+    .from("candidates")
+    .select("id, email")
+    .in("id", ids);
+  if (fErr) return Response.json({ error: fErr.message }, { status: 500 });
+  const emails = Array.from(new Set((rows ?? []).map((r) => r.email).filter(Boolean))) as string[];
+  const foundIds = (rows ?? []).map((r) => r.id);
+  if (foundIds.length === 0) return Response.json({ deleted: 0, notFound: ids });
+
+  if (emails.length > 0) {
+    const { error: aErr } = await supabase.from("assignments").delete().in("email", emails);
+    if (aErr) return Response.json({ error: aErr.message }, { status: 500 });
+    // Remove default-quiz revocations too — deleting the candidate is a
+    // reset, so a re-registered same email gets defaults fresh.
+    const { error: rErr } = await supabase.from("assignment_revocations").delete().in("email", emails);
+    if (rErr) return Response.json({ error: rErr.message }, { status: 500 });
   }
-  return Response.json({ error: "id is required" }, { status: 400 });
+
+  const { error } = await supabase.from("candidates").delete().in("id", foundIds);
+  if (error) return Response.json({ error: error.message }, { status: 500 });
+  return Response.json({ deleted: foundIds.length, notFound: ids.filter((i) => !foundIds.includes(i)) });
 }

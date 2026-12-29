@@ -7,13 +7,29 @@ import { ExamCard } from "@/lib/types";
  *
  * The candidate's "my exams" screen: quiz cards for their pending +
  * completed assignments (in assignment order), with a live question count
- * and completed status (marks of the latest attempt). There is no default
- * quiz — candidates only see what the admin assigned to their email.
+ * and completed status (marks of the latest attempt). Candidates also get
+ * every Default Quiz auto-assigned here (unless the admin explicitly
+ * unassigned it for their email — see DEFAULT_QUIZZES.sql).
  */
 export async function GET(req: NextRequest) {
   const email = new URL(req.url).searchParams.get("email")?.trim().toLowerCase() ?? "";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return Response.json({ error: "A valid email is required" }, { status: 400 });
+
+  // Auto-assign default quizzes for registered candidates (idempotent —
+  // already-assigned and explicitly-unassigned ones are skipped in-DB).
+  const { data: registered } = await supabase
+    .from("candidates")
+    .select("id")
+    .eq("email", email)
+    .maybeSingle();
+  if (registered) {
+    try {
+      await supabase.rpc("sync_default_assignments", { p_email: email });
+    } catch {
+      // Non-fatal — the exam list still loads if the sync RPC isn't deployed.
+    }
+  }
 
   // Pending + completed assignments for this email (quizzes cascade-delete with the assignment).
   const { data: assignments, error: aErr } = await supabase

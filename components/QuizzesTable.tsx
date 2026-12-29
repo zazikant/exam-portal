@@ -29,7 +29,19 @@ export default function QuizzesTable({
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [modal, setModal] = useState<"add" | { edit: Quiz } | null>(null);
+  // Multi-select for bulk delete (ids accumulate across pages).
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [togglingDefault, setTogglingDefault] = useState<string | null>(null);
   const [, startTransition] = useTransition();
+
+  function toggleSelected(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   const debouncedSearch = useDebounce(search, 300);
 
@@ -79,6 +91,9 @@ export default function QuizzesTable({
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const query = debouncedSearch.trim();
+  const pageIds = rows.map((q) => q.id);
+  const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  const defaultCount = rows.filter((q) => q.is_default).length;
 
   async function handleDelete(quiz: Quiz) {
     if (
@@ -95,6 +110,52 @@ export default function QuizzesTable({
     onChanged();
   }
 
+  async function handleDeleteSelected() {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    if (
+      !confirm(
+        `Delete ${ids.length} selected quiz${ids.length === 1 ? "" : "zes"}?\n\n` +
+          "Questions that only belong to these quizzes will also be removed (shared questions stay in their other quizzes). Candidate result records are kept."
+      )
+    )
+      return;
+    const res = await fetch("/api/quizzes", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      alert(json?.error || `Delete failed (HTTP ${res.status})`);
+      return;
+    }
+    setSelected(new Set());
+    onChanged();
+  }
+
+  /** Toggle the Default Quiz flag — defaults are auto-assigned to every
+   * candidate (register / login / viewing their exams) unless explicitly
+   * unassigned for that email. Multiple defaults are allowed. */
+  async function toggleDefault(quiz: Quiz) {
+    setTogglingDefault(quiz.id);
+    try {
+      const res = await fetch("/api/quizzes", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: quiz.id, is_default: !quiz.is_default }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => null);
+        alert(json?.error || `Update failed (HTTP ${res.status})`);
+        return;
+      }
+      onChanged();
+    } finally {
+      setTogglingDefault(null);
+    }
+  }
+
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -109,13 +170,37 @@ export default function QuizzesTable({
         />
         <span className="text-xs text-gray-500">
           {loading ? "Searching…" : `${total} quiz${total === 1 ? "" : "zes"}`}
+          {defaultCount > 0 && (
+            <span className="ml-1 text-amber-600">· {defaultCount} default</span>
+          )}
+          {selected.size > 0 && (
+            <span className="ml-1 font-semibold text-blue-600">· {selected.size} selected</span>
+          )}
         </span>
-        <button
-          onClick={() => setModal("add")}
-          className="ml-auto rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
-        >
-          + Add Quiz
-        </button>
+        <div className="ml-auto flex gap-2">
+          {selected.size > 0 && (
+            <>
+              <button
+                onClick={() => setSelected(new Set())}
+                className="rounded border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+              >
+                Clear selection
+              </button>
+              <button
+                onClick={handleDeleteSelected}
+                className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+              >
+                🗑 Delete Selected ({selected.size})
+              </button>
+            </>
+          )}
+          <button
+            onClick={() => setModal("add")}
+            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+          >
+            + Add Quiz
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -125,13 +210,30 @@ export default function QuizzesTable({
       )}
 
       <p className="mb-3 text-[11px] text-gray-400">
-        Candidates only see quizzes explicitly assigned to their email (see the Candidates tab).
+        Candidates see quizzes assigned to their email (Candidates tab) plus every quiz marked
+        &ldquo;Default&rdquo; — default quizzes are auto-assigned on register / login unless
+        explicitly unassigned for that candidate.
       </p>
 
       <div className="overflow-x-auto rounded border border-gray-200 bg-white">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
+              <th className="w-10 px-3 py-2">
+                <input
+                  type="checkbox"
+                  aria-label="Select all quizzes on this page"
+                  checked={allOnPageSelected}
+                  onChange={(e) =>
+                    setSelected((prev) => {
+                      const next = new Set(prev);
+                      if (e.target.checked) pageIds.forEach((id) => next.add(id));
+                      else pageIds.forEach((id) => next.delete(id));
+                      return next;
+                    })
+                  }
+                />
+              </th>
               <th className="px-3 py-2">Quiz Name</th>
               <th className="px-3 py-2">Questions in Bank</th>
               <th className="px-3 py-2">Questions per Exam</th>
@@ -143,14 +245,14 @@ export default function QuizzesTable({
           <tbody>
             {loading && rows.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-3 py-8 text-center text-sm text-gray-400">
+                <td colSpan={7} className="px-3 py-8 text-center text-sm text-gray-400">
                   Loading…
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-3 py-8 text-center text-sm text-gray-400">
+                <td colSpan={7} className="px-3 py-8 text-center text-sm text-gray-400">
                   {query
                     ? "No quizzes match your search."
                     : "No quizzes yet. Click \u201cAdd Quiz\u201d to create one, then add questions in the Question Bank tab."}
@@ -160,8 +262,31 @@ export default function QuizzesTable({
             {rows.map((q) => {
               const missing = q.total_questions - (q.question_count ?? 0);
               return (
-                <tr key={q.id} className="border-b border-gray-100 text-gray-700 hover:bg-gray-50">
-                  <td className="px-3 py-2 font-medium text-gray-900">{q.quiz_name}</td>
+                <tr
+                  key={q.id}
+                  className={`border-b border-gray-100 text-gray-700 hover:bg-gray-50 ${
+                    selected.has(q.id) ? "bg-blue-50/60" : ""
+                  }`}
+                >
+                  <td className="px-3 py-2">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select quiz: ${q.quiz_name}`}
+                      checked={selected.has(q.id)}
+                      onChange={() => toggleSelected(q.id)}
+                    />
+                  </td>
+                  <td className="px-3 py-2 font-medium text-gray-900">
+                    {q.quiz_name}
+                    {q.is_default && (
+                      <span
+                        className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700"
+                        title="Auto-assigned to every candidate unless explicitly unassigned"
+                      >
+                        ★ DEFAULT
+                      </span>
+                    )}
+                  </td>
                   <td className="px-3 py-2">
                     {q.question_count ?? 0}
                     {missing > 0 && (
@@ -204,6 +329,20 @@ export default function QuizzesTable({
                     </span>
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 text-right">
+                    <button
+                      onClick={() => toggleDefault(q)}
+                      disabled={togglingDefault === q.id}
+                      className={`mr-3 rounded px-2 py-0.5 text-xs font-semibold hover:underline disabled:opacity-50 ${
+                        q.is_default ? "text-amber-600" : "text-gray-400 hover:text-amber-600"
+                      }`}
+                      title={
+                        q.is_default
+                          ? "Default Quiz — auto-assigned to every candidate (register / login) unless explicitly unassigned. Click to remove default status."
+                          : "Make this a Default Quiz — auto-assigned to every candidate (register / login) unless explicitly unassigned."
+                      }
+                    >
+                      {togglingDefault === q.id ? "…" : q.is_default ? "★ Default Quiz" : "☆ Default Quiz"}
+                    </button>
                     <button
                       onClick={() => setModal({ edit: q })}
                       className="mr-3 text-xs font-medium text-blue-600 hover:underline"

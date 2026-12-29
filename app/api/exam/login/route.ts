@@ -25,5 +25,12 @@ export async function POST(req: NextRequest) {
       { status: 404 }
     );
 
+  // Auto-assign default quizzes on login (unless previously unassigned).
+  try {
+    await supabase.rpc("sync_default_assignments", { p_email: email });
+  } catch {
+    // Non-fatal — login still succeeds if the sync RPC isn't deployed.
+  }
+
   return Response.json({ candidate });
 }

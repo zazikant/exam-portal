@@ -106,7 +106,7 @@ export async function DELETE(req: NextRequest) {
   if (!isAdminRequest(req)) return unauthorized();
   const body = (await req.json()) as { id?: string; ids?: string[] };
 
-  if (body.ids?.length) {
+  if (Array.isArray(body.ids) && body.ids.length > 0) {
     const { error } = await supabase.from("attempts").delete().in("id", body.ids);
     if (error) return Response.json({ error: error.message }, { status: 500 });
     return Response.json({ deleted: body.ids.length });

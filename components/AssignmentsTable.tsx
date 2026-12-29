@@ -33,7 +33,18 @@ export default function AssignmentsTable({
   const [search, setSearch] = useState("");
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [showModal, setShowModal] = useState(false);
+  // Multi-select for bulk unassign (ids accumulate across pages).
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [, startTransition] = useTransition();
+
+  function toggleSelected(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   const debouncedSearch = useDebounce(search, 300);
 
@@ -119,8 +130,34 @@ export default function AssignmentsTable({
     onChanged();
   }
 
+  async function handleUnassignSelected() {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    if (
+      !confirm(
+        `Unassign ${ids.length} selected assignment${ids.length === 1 ? "" : "s"}?\n\n` +
+          "Default quizzes stay unassigned for these emails until re-assigned manually."
+      )
+    )
+      return;
+    const res = await fetch("/api/assignments", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      alert(json?.error || `Unassign failed (HTTP ${res.status})`);
+      return;
+    }
+    setSelected(new Set());
+    onChanged();
+  }
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const query = debouncedSearch.trim();
+  const pageIds = rows.map((r) => r.id);
+  const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
 
   return (
     <div>
@@ -136,15 +173,36 @@ export default function AssignmentsTable({
         />
         <span className="text-xs text-gray-500">
           {loading ? "Searching…" : `${pending} pending assignment${pending === 1 ? "" : "s"}`}
+          {selected.size > 0 && (
+            <span className="ml-1 font-semibold text-blue-600">· {selected.size} selected</span>
+          )}
         </span>
-        <button
-          onClick={() => setShowModal(true)}
-          disabled={quizzes.length === 0}
-          title={quizzes.length === 0 ? "Create a quiz first" : undefined}
-          className="ml-auto rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-        >
-          + Assign Quiz
-        </button>
+        <div className="ml-auto flex gap-2">
+          {selected.size > 0 && (
+            <>
+              <button
+                onClick={() => setSelected(new Set())}
+                className="rounded border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+              >
+                Clear selection
+              </button>
+              <button
+                onClick={handleUnassignSelected}
+                className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+              >
+                ✖ Unassign Selected ({selected.size})
+              </button>
+            </>
+          )}
+          <button
+            onClick={() => setShowModal(true)}
+            disabled={quizzes.length === 0}
+            title={quizzes.length === 0 ? "Create a quiz first" : undefined}
+            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            + Assign Quiz
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -157,6 +215,21 @@ export default function AssignmentsTable({
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
+              <th className="w-10 px-3 py-2">
+                <input
+                  type="checkbox"
+                  aria-label="Select all assignments on this page"
+                  checked={allOnPageSelected}
+                  onChange={(e) =>
+                    setSelected((prev) => {
+                      const next = new Set(prev);
+                      if (e.target.checked) pageIds.forEach((id) => next.add(id));
+                      else pageIds.forEach((id) => next.delete(id));
+                      return next;
+                    })
+                  }
+                />
+              </th>
               <th className="px-3 py-2">Candidate Email</th>
               <th className="px-3 py-2">Assigned Quiz</th>
               <th className="px-3 py-2">Status</th>
@@ -167,14 +240,14 @@ export default function AssignmentsTable({
           <tbody>
             {loading && rows.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-sm text-gray-400">
+                <td colSpan={6} className="px-3 py-6 text-center text-sm text-gray-400">
                   Loading…
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-sm text-gray-400">
+                <td colSpan={6} className="px-3 py-6 text-center text-sm text-gray-400">
                   No assignments{query ? " match your search" : " yet"}. Click{" "}
                   &ldquo;Assign Quiz&rdquo; (or use the candidates list above) to give a
                   candidate their exam.
@@ -182,7 +255,20 @@ export default function AssignmentsTable({
               </tr>
             )}
             {rows.map((r) => (
-              <tr key={r.id} className="border-b border-gray-100 text-gray-700 hover:bg-gray-50">
+              <tr
+                key={r.id}
+                className={`border-b border-gray-100 text-gray-700 hover:bg-gray-50 ${
+                  selected.has(r.id) ? "bg-blue-50/60" : ""
+                }`}
+              >
+                <td className="px-3 py-2">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select assignment: ${r.email} — ${r.quiz_name}`}
+                    checked={selected.has(r.id)}
+                    onChange={() => toggleSelected(r.id)}
+                  />
+                </td>
                 <td className="px-3 py-2 font-medium text-gray-900">{r.email}</td>
                 <td className="px-3 py-2">{r.quiz_name}</td>
                 <td className="px-3 py-2">

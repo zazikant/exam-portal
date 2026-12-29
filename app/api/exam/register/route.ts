@@ -33,6 +33,12 @@ export async function POST(req: NextRequest) {
       .select()
       .single();
     if (error) return Response.json({ error: error.message }, { status: 500 });
+    // Auto-assign default quizzes (unless previously unassigned for this email).
+    try {
+      await supabase.rpc("sync_default_assignments", { p_email: email });
+    } catch {
+      // Non-fatal — registration still succeeds if the sync RPC isn't deployed.
+    }
     return Response.json({ candidate: data, updated: true });
   }
 
@@ -46,5 +52,11 @@ export async function POST(req: NextRequest) {
       { error: error.code === "23505" ? "This email is already registered" : error.message },
       { status: 400 }
     );
+  // Auto-assign default quizzes to the new candidate.
+  try {
+    await supabase.rpc("sync_default_assignments", { p_email: email });
+  } catch {
+    // Non-fatal — registration still succeeds if the sync RPC isn't deployed.
+  }
   return Response.json({ candidate: data, created: true }, { status: 201 });
 }

@@ -34,7 +34,18 @@ export default function CandidatesTable({
   const [modal, setModal] = useState<
     "add" | "upload" | { edit: Candidate } | { assign: Candidate } | null
   >(null);
+  // Multi-select for bulk delete (ids accumulate across pages).
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [, startTransition] = useTransition();
+
+  function toggleSelected(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   const debouncedSearch = useDebounce(search, 300);
 
@@ -102,19 +113,13 @@ export default function CandidatesTable({
   }, [page, debouncedSearch, refreshToken, startTransition]);
 
   async function handleDelete(c: Candidate) {
-    const hasAssignments = false; // assignments are listed in the section below
     if (
       !confirm(
-        `Delete candidate "${c.name}" (${c.email})?${hasAssignments ? "" : "\n\nTheir result records are kept."}`
+        `Delete candidate "${c.name}" (${c.email})?\n\nTheir quiz assignments are removed too. Their result records are kept.`
       )
     )
       return;
-    // Also remove their quiz assignments so the email no longer matches anything.
-    await fetch("/api/assignments", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: c.email }),
-    }).catch(() => {});
+    // The API also removes their assignments + default-quiz revocations.
     await fetch("/api/candidates", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
@@ -123,8 +128,34 @@ export default function CandidatesTable({
     onChanged();
   }
 
+  async function handleDeleteSelected() {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    if (
+      !confirm(
+        `Delete ${ids.length} selected candidate${ids.length === 1 ? "" : "s"}?\n\n` +
+          "Their quiz assignments are removed too. Their result records are kept."
+      )
+    )
+      return;
+    const res = await fetch("/api/candidates", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      alert(json?.error || `Delete failed (HTTP ${res.status})`);
+      return;
+    }
+    setSelected(new Set());
+    onChanged();
+  }
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const query = debouncedSearch.trim();
+  const pageIds = rows.map((c) => c.id);
+  const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
 
   return (
     <div>
@@ -140,8 +171,27 @@ export default function CandidatesTable({
         />
         <span className="text-xs text-gray-500">
           {loading ? "Searching…" : `${total} candidate${total === 1 ? "" : "s"}`}
+          {selected.size > 0 && (
+            <span className="ml-1 font-semibold text-blue-600">· {selected.size} selected</span>
+          )}
         </span>
         <div className="ml-auto flex gap-2">
+          {selected.size > 0 && (
+            <>
+              <button
+                onClick={() => setSelected(new Set())}
+                className="rounded border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+              >
+                Clear selection
+              </button>
+              <button
+                onClick={handleDeleteSelected}
+                className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+              >
+                🗑 Delete Selected ({selected.size})
+              </button>
+            </>
+          )}
           <button
             onClick={() => setModal("upload")}
             className="rounded bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700"
@@ -167,6 +217,21 @@ export default function CandidatesTable({
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
+              <th className="w-10 px-3 py-2">
+                <input
+                  type="checkbox"
+                  aria-label="Select all candidates on this page"
+                  checked={allOnPageSelected}
+                  onChange={(e) =>
+                    setSelected((prev) => {
+                      const next = new Set(prev);
+                      if (e.target.checked) pageIds.forEach((id) => next.add(id));
+                      else pageIds.forEach((id) => next.delete(id));
+                      return next;
+                    })
+                  }
+                />
+              </th>
               <th className="px-3 py-2">Candidate Name</th>
               <th className="px-3 py-2">Email</th>
               <th className="px-3 py-2">Phone Number</th>
@@ -177,14 +242,14 @@ export default function CandidatesTable({
           <tbody>
             {loading && rows.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-sm text-gray-400">
+                <td colSpan={6} className="px-3 py-6 text-center text-sm text-gray-400">
                   Loading…
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-sm text-gray-400">
+                <td colSpan={6} className="px-3 py-6 text-center text-sm text-gray-400">
                   {query
                     ? "No candidates match your search."
                     : "No candidates yet. Add one manually, or candidates are created automatically the first time they take an exam."}
@@ -192,7 +257,20 @@ export default function CandidatesTable({
               </tr>
             )}
             {rows.map((c) => (
-              <tr key={c.id} className="border-b border-gray-100 text-gray-700 hover:bg-gray-50">
+              <tr
+                key={c.id}
+                className={`border-b border-gray-100 text-gray-700 hover:bg-gray-50 ${
+                  selected.has(c.id) ? "bg-blue-50/60" : ""
+                }`}
+              >
+                <td className="px-3 py-2">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select candidate: ${c.name}`}
+                    checked={selected.has(c.id)}
+                    onChange={() => toggleSelected(c.id)}
+                  />
+                </td>
                 <td className="px-3 py-2 font-medium text-gray-900">{c.name}</td>
                 <td className="px-3 py-2">{c.email}</td>
                 <td className="px-3 py-2">{c.phone ?? "—"}</td>
