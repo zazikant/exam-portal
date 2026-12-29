@@ -4,7 +4,7 @@ import { useEffect, useState, useTransition } from "react";
 import Pagination from "./Pagination";
 import { useDebounce } from "@/hooks/useDebounce";
 import { downloadCsv } from "@/lib/csv";
-import { Attempt } from "@/lib/types";
+import { Attempt, OPTION_LETTERS } from "@/lib/types";
 
 const PAGE_SIZE = 25;
 
@@ -219,6 +219,104 @@ export default function ResultsTable({
   const pageIds = rows.map((r) => r.id);
   const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
 
+  // ---------------------------------------------------------------------
+  // Detailed per-question answer report (their choice vs the correct one)
+  // ---------------------------------------------------------------------
+
+  interface DetailRow {
+    candidate_name: string;
+    email: string;
+    phone: string | null;
+    quiz_name: string;
+    submitted_at: string | null;
+    marks_obtained: number;
+    total_marks: number;
+    passed: boolean;
+    question_no: number;
+    question_text: string | null;
+    difficulty: string | null;
+    their_option: number | null;
+    their_answer: string | null;
+    correct_option: number | null;
+    correct_answer: string | null;
+    is_correct: boolean | null;
+    question_marks: number | null;
+  }
+
+  /** "B) option text" or "— (not answered)"; deleted questions show "—". */
+  function fmtAnswer(option: number | null, text: string | null): string {
+    if (option == null || option < 1) return "— (not answered)";
+    if (!text) return "— (question deleted)";
+    return `${OPTION_LETTERS[option - 1] ?? option}) ${text}`;
+  }
+
+  function detailCsvRow(r: DetailRow): (string | number)[] {
+    return [
+      r.candidate_name,
+      r.email,
+      r.phone ?? "",
+      r.quiz_name,
+      r.submitted_at ? new Date(r.submitted_at).toLocaleString() : "(in progress)",
+      r.passed ? "PASSED" : "FAILED",
+      `${r.marks_obtained} / ${r.total_marks}`,
+      r.question_no,
+      r.difficulty ?? "",
+      r.question_text ?? "(deleted question)",
+      fmtAnswer(r.their_option, r.their_answer),
+      fmtAnswer(r.correct_option, r.correct_answer),
+      r.is_correct === true ? "Correct" : r.is_correct === false ? "Wrong" : "Not answered",
+      r.question_marks ?? "",
+    ];
+  }
+
+  const DETAIL_HEADER = [
+    "Candidate Name",
+    "Email",
+    "Phone",
+    "Quiz",
+    "Submitted At",
+    "Result",
+    "Marks",
+    "Q#",
+    "Difficulty",
+    "Question",
+    "Their Answer",
+    "Correct Answer",
+    "Outcome",
+    "Q Marks",
+  ];
+
+  /**
+   * Download the detailed report — for specific attempt ids, or (ids=null)
+   * for every attempt matching the current search. One row per question:
+   * their chosen option, the correct option, and the outcome.
+   */
+  async function exportDetailedReport(ids: string[] | null) {
+    setExporting(true);
+    try {
+      const sp = new URLSearchParams();
+      if (ids) sp.set("ids", ids.join(","));
+      else if (query) sp.set("q", query);
+      const res = await fetch(`/api/results/report?${sp.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      const detailRows = (Array.isArray(json.rows) ? json.rows : []) as DetailRow[];
+      if (detailRows.length === 0) {
+        alert("No answered questions to report for this selection.");
+        return;
+      }
+      const stamp = new Date().toISOString().slice(0, 10);
+      const fname = ids && ids.length === 1
+        ? `detailed-report_${detailRows[0].email.replace(/[^a-z0-9@._-]/gi, "_")}_${stamp}.csv`
+        : `detailed-report_${ids ? "selected" : "all"}_${stamp}.csv`;
+      downloadCsv(fname, [DETAIL_HEADER, ...detailRows.map(detailCsvRow)]);
+    } catch (err) {
+      alert(`Detailed report failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -254,6 +352,22 @@ export default function ResultsTable({
               </button>
             </>
           )}
+          <button
+            onClick={() => exportDetailedReport(selected.size > 0 ? Array.from(selected) : null)}
+            disabled={exporting || (selected.size === 0 && total === 0)}
+            className="rounded bg-purple-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-purple-700 disabled:opacity-50"
+            title={
+              selected.size > 0
+                ? "One row per question for the selected records: their chosen option, the correct option, and the outcome"
+                : "One row per question for every record matching the current search: their chosen option, the correct option, and the outcome"
+            }
+          >
+            {exporting
+              ? "Preparing report…"
+              : selected.size > 0
+                ? `📋 Detailed Report (${selected.size})`
+                : "📋 Detailed Report (All)"}
+          </button>
           <button
             onClick={exportCsv}
             disabled={exporting || total === 0}
@@ -357,6 +471,14 @@ export default function ResultsTable({
                   {r.submitted_at ? new Date(r.submitted_at).toLocaleString() : "—"}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-right">
+                  <button
+                    onClick={() => exportDetailedReport([r.id])}
+                    disabled={exporting}
+                    className="mr-3 text-xs font-medium text-purple-700 hover:underline disabled:opacity-50"
+                    title={`Per-question report for this attempt: chosen option vs correct option`}
+                  >
+                    📋 Detail
+                  </button>
                   <button
                     onClick={() => exportCandidateCsv(r.email)}
                     disabled={exporting}

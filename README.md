@@ -59,9 +59,32 @@ select-all (page-scoped; ids accumulate across pages) and a bulk action:
 **Assign Quiz modal** — searchable quiz list (filter by name) with a
 scrollable checkbox list, so large quiz libraries stay easy to pick from.
 
+## Detailed answer reports (Candidate Records tab)
+
+Every attempt already stores `question_ids` (the served set, in order) and
+`answers` (`{question_id: chosen option 1-8}`, graded server-side at submit).
+The `get_attempt_details(attempt_ids)` RPC (see
+[`DETAILED_REPORTS.sql`](DETAILED_REPORTS.sql), applied to production)
+explodes each attempt into one row per question — chosen option + text,
+correct option + text, ✓/✗ outcome, question marks — in a single round
+trip. Deleted since questions left-join as NULL and show as
+"(deleted question)".
+
+`GET /api/results/report` (admin) powers three downloads in the Candidate
+Records tab, each a CSV with one row per question:
+
+- **📋 Detail** (per row) — that attempt only
+- **📋 Detailed Report (N)** — the checkbox selection
+- **📋 Detailed Report (All)** — every attempt matching the current search
+  (looped 1000/page like the CSV export)
+
+Columns: candidate, email, phone, quiz, submitted at, result, marks, Q#,
+difficulty, question, their answer, correct answer, outcome, Q marks.
+
 Other API additions: `PATCH /api/quizzes {id, is_default}` (toggle default),
 `search_quizzes` now returns `is_default`, and all bulk `{ids}` params are
 validated with `Array.isArray` (a malformed payload gets a clean 400, never
 a 500).
+
 
 
