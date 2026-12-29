@@ -1,22 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import AssignQuizModal from "./AssignQuizModal";
+import Pagination from "./Pagination";
+import { useDebounce } from "@/hooks/useDebounce";
 import { downloadCsv } from "@/lib/csv";
-import { Quiz } from "@/lib/types";
+import { Candidate, Quiz } from "@/lib/types";
 
-export interface Candidate {
-  id: string;
-  name: string;
-  email: string;
-  phone: string | null;
-  created_at?: string;
-  updated_at?: string;
-}
+const PAGE_SIZE = 25;
 
 /**
  * Candidates tab — the admin's candidate directory: add / edit / delete
  * candidates (name, email, phone) and assign quizzes to them.
+ *
+ * Server-paged: the search box hits `GET /api/candidates?page&pageSize&q`
+ * (300ms debounce) so only the visible page is fetched — the ILIKE filter
+ * runs in Postgres against the trigram indexes, not in the browser.
  */
 export default function CandidatesTable({
   refreshToken,
@@ -26,36 +25,81 @@ export default function CandidatesTable({
   onChanged: () => void;
 }) {
   const [rows, setRows] = useState<Candidate[]>([]);
-  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [modal, setModal] = useState<
     "add" | "upload" | { edit: Candidate } | { assign: Candidate } | null
   >(null);
+  const [, startTransition] = useTransition();
 
+  const debouncedSearch = useDebounce(search, 300);
+
+  // Full quiz list for the Assign Quiz modal (small table, legacy endpoint).
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const [cRes, zRes] = await Promise.all([
-          fetch("/api/candidates"),
-          fetch("/api/quizzes"),
-        ]);
-        const cJson = await cRes.json();
-        const zJson = await zRes.json();
-        if (!cancelled) {
-          setRows(Array.isArray(cJson.candidates) ? cJson.candidates : []);
-          setQuizzes(Array.isArray(zJson.quizzes) ? zJson.quizzes : []);
-          setLoading(false);
-        }
-      } catch {
-        if (!cancelled) setLoading(false);
-      }
-    })();
+    fetch("/api/quizzes")
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((json) => {
+        if (!cancelled && Array.isArray(json.quizzes)) setQuizzes(json.quizzes);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [refreshToken]);
+
+  // Server-paged fetch — keyed on [page, debouncedSearch, refreshToken].
+  useEffect(() => {
+    let cancelled = false;
+    // Defer the loading-flag flip to a microtask to satisfy the React 19
+    // set-state-in-effect rule (synchronous setState inside an effect body
+    // causes cascading renders).
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setLoading(true);
+      setError(null);
+    });
+    const params = new URLSearchParams();
+    params.set("page", String(page));
+    params.set("pageSize", String(PAGE_SIZE));
+    if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
+
+    fetch(`/api/candidates?${params.toString()}`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((json) => {
+        if (cancelled) return;
+        const fetchedTotal = Number(json.total ?? 0);
+        const totalPages = Math.max(1, Math.ceil(fetchedTotal / PAGE_SIZE));
+        // Clamp an out-of-range page (e.g. after a delete shrank the list).
+        if (page > totalPages) {
+          setPage(totalPages);
+          return;
+        }
+        startTransition(() => {
+          setRows(Array.isArray(json.rows) ? json.rows : []);
+          setTotal(fetchedTotal);
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [page, debouncedSearch, refreshToken, startTransition]);
 
   async function handleDelete(c: Candidate) {
     const hasAssignments = false; // assignments are listed in the section below
@@ -79,12 +123,8 @@ export default function CandidatesTable({
     onChanged();
   }
 
-  const query = search.trim().toLowerCase();
-  const filtered = query
-    ? rows.filter((r) =>
-        [r.name, r.email, r.phone ?? ""].join(" ").toLowerCase().includes(query)
-      )
-    : rows;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const query = debouncedSearch.trim();
 
   return (
     <div>
@@ -93,10 +133,13 @@ export default function CandidatesTable({
           className="w-64 rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-black outline-none focus:border-blue-500"
           placeholder="Search candidates…"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1); // new search → back to the first page
+          }}
         />
         <span className="text-xs text-gray-500">
-          {filtered.length} candidate{filtered.length === 1 ? "" : "s"}
+          {loading ? "Searching…" : `${total} candidate${total === 1 ? "" : "s"}`}
         </span>
         <div className="ml-auto flex gap-2">
           <button
@@ -114,6 +157,12 @@ export default function CandidatesTable({
         </div>
       </div>
 
+      {error && (
+        <p className="mb-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          {error}
+        </p>
+      )}
+
       <div className="overflow-x-auto rounded border border-gray-200 bg-white">
         <table className="w-full text-sm">
           <thead>
@@ -126,14 +175,14 @@ export default function CandidatesTable({
             </tr>
           </thead>
           <tbody>
-            {loading && (
+            {loading && rows.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-3 py-6 text-center text-sm text-gray-400">
                   Loading…
                 </td>
               </tr>
             )}
-            {!loading && filtered.length === 0 && (
+            {!loading && rows.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-3 py-6 text-center text-sm text-gray-400">
                   {query
@@ -142,40 +191,47 @@ export default function CandidatesTable({
                 </td>
               </tr>
             )}
-            {!loading &&
-              filtered.map((c) => (
-                <tr key={c.id} className="border-b border-gray-100 text-gray-700 hover:bg-gray-50">
-                  <td className="px-3 py-2 font-medium text-gray-900">{c.name}</td>
-                  <td className="px-3 py-2">{c.email}</td>
-                  <td className="px-3 py-2">{c.phone ?? "—"}</td>
-                  <td className="px-3 py-2 text-xs text-gray-500">
-                    {c.created_at ? new Date(c.created_at).toLocaleDateString() : "—"}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right">
-                    <button
-                      onClick={() => setModal({ assign: c })}
-                      className="mr-3 text-xs font-medium text-blue-600 hover:underline"
-                    >
-                      Assign Quiz
-                    </button>
-                    <button
-                      onClick={() => setModal({ edit: c })}
-                      className="mr-3 text-xs font-medium text-gray-600 hover:underline"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      onClick={() => handleDelete(c)}
-                      className="text-xs font-medium text-red-600 hover:underline"
-                    >
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              ))}
+            {rows.map((c) => (
+              <tr key={c.id} className="border-b border-gray-100 text-gray-700 hover:bg-gray-50">
+                <td className="px-3 py-2 font-medium text-gray-900">{c.name}</td>
+                <td className="px-3 py-2">{c.email}</td>
+                <td className="px-3 py-2">{c.phone ?? "—"}</td>
+                <td className="px-3 py-2 text-xs text-gray-500">
+                  {c.created_at ? new Date(c.created_at).toLocaleDateString() : "—"}
+                </td>
+                <td className="whitespace-nowrap px-3 py-2 text-right">
+                  <button
+                    onClick={() => setModal({ assign: c })}
+                    className="mr-3 text-xs font-medium text-blue-600 hover:underline"
+                  >
+                    Assign Quiz
+                  </button>
+                  <button
+                    onClick={() => setModal({ edit: c })}
+                    className="mr-3 text-xs font-medium text-gray-600 hover:underline"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    onClick={() => handleDelete(c)}
+                    className="text-xs font-medium text-red-600 hover:underline"
+                  >
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
+
+      <Pagination
+        page={page}
+        totalPages={totalPages}
+        total={total}
+        unit="candidates"
+        onPageChange={setPage}
+      />
 
       {modal === "upload" && (
         <CandidatesUploadModal

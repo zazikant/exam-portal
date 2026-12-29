@@ -1,20 +1,25 @@
 import { NextRequest } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { isAdminRequest, unauthorized } from "@/lib/adminAuth";
+import { collectAllRpcPages, isMissingRpcError, parsePageParams, stripTotalCount } from "@/lib/pagination";
 import { Assignment } from "@/lib/types";
 
 /**
  * Admin assignment of quizzes to candidate emails.
  *
- * GET    /api/assignments            — all assignments (with quiz info + completed flag)
- * GET    /api/assignments?email=...  — assignments for one email
+ * GET    /api/assignments            — all assignments (legacy: quiz info + completed flag)
+ * GET    /api/assignments?email=...  — assignments for one email (legacy)
+ * GET    /api/assignments?page&pageSize&q[&email] — server-paginated search:
+ *         `{rows, total, pending, page, pageSize}` via the search_assignments
+ *         RPC (one round-trip; `pending` is the pending count over the whole
+ *         search-filtered set, not just the visible page).
+ * GET    /api/assignments?export=1[&q&email] — every matching row (CSV export).
  * POST   /api/assignments {email, quiz_ids: [...]} — assign quizzes (duplicates ignored)
  * DELETE /api/assignments {id} | {email, quiz_id} | {email}
  */
-export async function GET(req: NextRequest) {
-  if (!isAdminRequest(req)) return unauthorized();
-  const email = new URL(req.url).searchParams.get("email")?.trim().toLowerCase();
 
+/** Legacy path: every assignment (optionally for one email) with quiz info + completed flag. */
+async function listAllAssignments(email: string | null): Promise<Assignment[]> {
   let query = supabase
     .from("assignments")
     .select("*, quizzes(quiz_name, total_questions, timer_mode)")
@@ -22,9 +27,8 @@ export async function GET(req: NextRequest) {
   if (email) query = query.eq("email", email);
 
   const { data, error } = await query;
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) throw new Error(error.message);
 
-  // Completed = the candidate has a submitted attempt for this email + quiz.
   const rows = (data ?? []) as Array<{
     id: string;
     email: string;
@@ -38,11 +42,11 @@ export async function GET(req: NextRequest) {
     .from("attempts")
     .select("email, quiz_id")
     .not("submitted_at", "is", null);
-  if (aErr) return Response.json({ error: aErr.message }, { status: 500 });
+  if (aErr) throw new Error(aErr.message);
 
   const done = new Set((attempts ?? []).map((a) => `${a.email}|${a.quiz_id}`));
 
-  const assignments: Assignment[] = rows.map((r) => ({
+  return rows.map((r) => ({
     id: r.id,
     email: r.email,
     quiz_id: r.quiz_id,
@@ -53,8 +57,92 @@ export async function GET(req: NextRequest) {
     allow_retake: Boolean(r.allow_retake),
     created_at: r.created_at,
   }));
+}
 
-  return Response.json({ assignments });
+/** In-memory filter mirroring the search_assignments RPC semantics. */
+function filterAssignmentsInMemory(
+  all: Assignment[],
+  filters: { q: string | null; email: string | null }
+): Assignment[] {
+  const needle = filters.q?.toLowerCase() ?? null;
+  return all.filter((r) => {
+    if (filters.email && r.email !== filters.email) return false;
+    if (!needle) return true;
+    return r.email.toLowerCase().includes(needle) || r.quiz_name.toLowerCase().includes(needle);
+  });
+}
+
+export async function GET(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
+  const sp = new URL(req.url).searchParams;
+  const email = sp.get("email")?.trim().toLowerCase() || null;
+  const q = (sp.get("q") ?? "").trim() || null;
+  const pageParams = parsePageParams(req);
+
+  // ---- CSV export mode ------------------------------------------------------
+  if (sp.get("export") === "1") {
+    const collected = await collectAllRpcPages("search_assignments", {
+      p_search: q,
+      p_email: email,
+    });
+    if (collected.rpcAvailable) {
+      return Response.json({ rows: collected.rows, total: collected.total, exported: true });
+    }
+    if (collected.error) return Response.json({ error: collected.error }, { status: 500 });
+    try {
+      const filtered = filterAssignmentsInMemory(await listAllAssignments(email), { q, email });
+      return Response.json({ rows: filtered, total: filtered.length, exported: true });
+    } catch (e) {
+      return Response.json({ error: (e as Error).message }, { status: 500 });
+    }
+  }
+
+  // ---- Legacy mode ----------------------------------------------------------
+  if (!pageParams) {
+    try {
+      return Response.json({ assignments: await listAllAssignments(email) });
+    } catch (e) {
+      return Response.json({ error: (e as Error).message }, { status: 500 });
+    }
+  }
+
+  // ---- Server-paginated mode ------------------------------------------------
+  const { data: rpcRows, error: rpcError } = await supabase.rpc("search_assignments", {
+    p_search: q,
+    p_email: email,
+    p_page: pageParams.page,
+    p_page_size: pageParams.pageSize,
+  });
+  if (!rpcError && Array.isArray(rpcRows)) {
+    const { rows, total } = stripTotalCount(rpcRows as Record<string, unknown>[]);
+    const pending =
+      rpcRows.length > 0 ? Number((rpcRows[0] as Record<string, unknown>)._pending_count ?? 0) : 0;
+    // Deleted quizzes: the RPC returns NULL quiz fields — map to legacy values.
+    for (const r of rows) {
+      if (r.quiz_name == null) r.quiz_name = "(deleted quiz)";
+      if (r.total_questions == null) r.total_questions = 0;
+      if (r.timer_mode == null) r.timer_mode = "total";
+    }
+    return Response.json({ rows, total, pending, ...pageParams });
+  }
+  if (rpcError && !isMissingRpcError(rpcError.message)) {
+    return Response.json({ error: rpcError.message }, { status: 500 });
+  }
+
+  // Fallback: RPC not deployed yet — legacy list + in-memory filter + slice.
+  try {
+    const filtered = filterAssignmentsInMemory(await listAllAssignments(email), { q, email });
+    const pending = filtered.filter((r) => !r.completed).length;
+    const start = (pageParams.page - 1) * pageParams.pageSize;
+    return Response.json({
+      rows: filtered.slice(start, start + pageParams.pageSize),
+      total: filtered.length,
+      pending,
+      ...pageParams,
+    });
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 500 });
+  }
 }
 
 /** POST — assign one or more quizzes to a candidate email. */

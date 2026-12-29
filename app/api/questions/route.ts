@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { isAdminRequest, unauthorized } from "@/lib/adminAuth";
+import { collectAllRpcPages, isMissingRpcError, parsePageParams, stripTotalCount } from "@/lib/pagination";
 import { Difficulty, Question } from "@/lib/types";
 
 /** Merge quiz links (many-to-many) into the question rows. */
@@ -35,17 +36,108 @@ async function attachQuizLinks(questions: Record<string, unknown>[]): Promise<Qu
   });
 }
 
-/** GET /api/questions — all questions with their quiz memberships. */
-export async function GET(req: NextRequest) {
-  if (!isAdminRequest(req)) return unauthorized();
+/** Legacy path: every question with its quiz memberships merged in JS. */
+async function listAllQuestions(): Promise<Question[]> {
   const { data, error } = await supabase
     .from("questions")
     .select("*")
     .order("created_at", { ascending: true });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) throw new Error(error.message);
+  return attachQuizLinks((data ?? []) as Record<string, unknown>[]);
+}
+
+/** In-memory filter mirroring the search_questions RPC semantics. */
+function filterQuestionsInMemory(
+  all: Question[],
+  filters: { q: string | null; difficulty: string | null; quizId: string | null }
+): Question[] {
+  const needle = filters.q?.toLowerCase() ?? null;
+  return all.filter((x) => {
+    if (filters.quizId && !x.quiz_ids.includes(filters.quizId)) return false;
+    if (filters.difficulty && x.difficulty !== filters.difficulty) return false;
+    if (!needle) return true;
+    return (
+      x.question_text.toLowerCase().includes(needle) ||
+      [x.option_1, x.option_2, x.option_3, x.option_4, x.option_5, x.option_6, x.option_7, x.option_8]
+        .map((o) => o ?? "")
+        .some((o) => o.toLowerCase().includes(needle)) ||
+      (x.quiz_names ?? []).join(", ").toLowerCase().includes(needle) ||
+      x.difficulty.toLowerCase().includes(needle)
+    );
+  });
+}
+
+/**
+ * GET /api/questions — the question bank with quiz memberships.
+ *
+ * No `page` param → legacy shape: `{questions: [...]}`.
+ * With `page` → server-paginated search:
+ *   `?page&pageSize&q&difficulty&quiz` returns `{rows, total, page, pageSize}`
+ *   via the search_questions RPC — quiz memberships come back as
+ *   quiz_ids/quiz_names arrays computed in-DB (no links round-trip).
+ * `export=1` → CSV-export mode: ALL rows matching the filters.
+ */
+export async function GET(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
+  const sp = new URL(req.url).searchParams;
+  const q = (sp.get("q") ?? "").trim() || null;
+  const difficulty = (sp.get("difficulty") ?? "").trim() || null;
+  const quizId = (sp.get("quiz") ?? "").trim() || null;
+  const pageParams = parsePageParams(req);
+
+  // ---- CSV export mode ------------------------------------------------------
+  if (sp.get("export") === "1") {
+    const collected = await collectAllRpcPages("search_questions", {
+      p_search: q,
+      p_difficulty: difficulty,
+      p_quiz_id: quizId,
+    });
+    if (collected.rpcAvailable) {
+      return Response.json({ rows: collected.rows, total: collected.total, exported: true });
+    }
+    if (collected.error) return Response.json({ error: collected.error }, { status: 500 });
+    try {
+      const filtered = filterQuestionsInMemory(await listAllQuestions(), { q, difficulty, quizId });
+      return Response.json({ rows: filtered, total: filtered.length, exported: true });
+    } catch (e) {
+      return Response.json({ error: (e as Error).message }, { status: 500 });
+    }
+  }
+
+  // ---- Legacy mode ----------------------------------------------------------
+  if (!pageParams) {
+    try {
+      return Response.json({ questions: await listAllQuestions() });
+    } catch (e) {
+      return Response.json({ error: (e as Error).message }, { status: 500 });
+    }
+  }
+
+  // ---- Server-paginated mode ------------------------------------------------
+  const { data: rpcRows, error: rpcError } = await supabase.rpc("search_questions", {
+    p_search: q,
+    p_difficulty: difficulty,
+    p_quiz_id: quizId,
+    p_page: pageParams.page,
+    p_page_size: pageParams.pageSize,
+  });
+  if (!rpcError && Array.isArray(rpcRows)) {
+    const { rows, total } = stripTotalCount(rpcRows as Record<string, unknown>[]);
+    return Response.json({ rows, total, ...pageParams });
+  }
+  if (rpcError && !isMissingRpcError(rpcError.message)) {
+    return Response.json({ error: rpcError.message }, { status: 500 });
+  }
+
+  // Fallback: RPC not deployed yet — legacy list + in-memory filter + slice.
   try {
-    const questions = await attachQuizLinks((data ?? []) as Record<string, unknown>[]);
-    return Response.json({ questions });
+    const filtered = filterQuestionsInMemory(await listAllQuestions(), { q, difficulty, quizId });
+    const start = (pageParams.page - 1) * pageParams.pageSize;
+    return Response.json({
+      rows: filtered.slice(start, start + pageParams.pageSize),
+      total: filtered.length,
+      ...pageParams,
+    });
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 500 });
   }

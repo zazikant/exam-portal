@@ -143,3 +143,13 @@ export function questionOptions(q: Question): string[] {
 }
 
 export const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
+
+/** Candidates tab record (admin-managed candidate directory). */
+export interface Candidate {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  created_at?: string;
+  updated_at?: string;
+}

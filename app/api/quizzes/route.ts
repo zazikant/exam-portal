@@ -1,32 +1,106 @@
 import { NextRequest } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { isAdminRequest, unauthorized } from "@/lib/adminAuth";
+import { collectAllRpcPages, isMissingRpcError, parsePageParams, stripTotalCount } from "@/lib/pagination";
+import type { Quiz } from "@/lib/types";
 
-/** GET /api/quizzes — all quizzes with their live question counts (many-to-many). */
-export async function GET(req: NextRequest) {
-  if (!isAdminRequest(req)) return unauthorized();
+/** Quiz row with the live question count merged in. */
+interface QuizWithCount extends Quiz {
+  question_count: number;
+}
+
+/** Legacy path: every quiz + every question_quizzes link, counts merged in JS. */
+async function listAllQuizzes(): Promise<QuizWithCount[]> {
   const { data: quizzes, error } = await supabase
     .from("quizzes")
     .select("*")
     .order("created_at", { ascending: false });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) throw new Error(error.message);
 
-  const { data: links, error: qErr } = await supabase
-    .from("question_quizzes")
-    .select("quiz_id");
-  if (qErr) return Response.json({ error: qErr.message }, { status: 500 });
+  const { data: links, error: qErr } = await supabase.from("question_quizzes").select("quiz_id");
+  if (qErr) throw new Error(qErr.message);
 
   const counts = new Map<string, number>();
   for (const l of links ?? []) {
     counts.set(l.quiz_id, (counts.get(l.quiz_id) ?? 0) + 1);
   }
+  return (quizzes ?? []).map((q) => ({ ...q, question_count: counts.get(q.id) ?? 0 }));
+}
 
-  return Response.json({
-    quizzes: (quizzes ?? []).map((q) => ({
-      ...q,
-      question_count: counts.get(q.id) ?? 0,
-    })),
+/**
+ * GET /api/quizzes — the quiz library with live question counts.
+ *
+ * No `page` param → legacy shape: `{quizzes: [...]}` (used by the modals and
+ * filter dropdowns that need the full list).
+ * With `page` → server-paginated search: `?page&pageSize&q` returns
+ *   `{rows, total, page, pageSize}` via the search_quizzes RPC — the count
+ *   is computed in-DB, so the links round-trip disappears too.
+ * `export=1` → CSV-export mode: ALL rows matching `q`.
+ */
+export async function GET(req: NextRequest) {
+  if (!isAdminRequest(req)) return unauthorized();
+  const sp = new URL(req.url).searchParams;
+  const q = (sp.get("q") ?? "").trim() || null;
+  const pageParams = parsePageParams(req);
+
+  // ---- CSV export mode ------------------------------------------------------
+  if (sp.get("export") === "1") {
+    const collected = await collectAllRpcPages("search_quizzes", { p_search: q });
+    if (collected.rpcAvailable) {
+      return Response.json({ rows: collected.rows, total: collected.total, exported: true });
+    }
+    if (collected.error) return Response.json({ error: collected.error }, { status: 500 });
+    try {
+      const all = await listAllQuizzes();
+      const needle = q?.toLowerCase() ?? null;
+      const filtered = needle
+        ? all.filter((z) => z.quiz_name.toLowerCase().includes(needle))
+        : all;
+      return Response.json({ rows: filtered, total: filtered.length, exported: true });
+    } catch (e) {
+      return Response.json({ error: (e as Error).message }, { status: 500 });
+    }
+  }
+
+  // ---- Legacy mode ----------------------------------------------------------
+  if (!pageParams) {
+    try {
+      return Response.json({ quizzes: await listAllQuizzes() });
+    } catch (e) {
+      return Response.json({ error: (e as Error).message }, { status: 500 });
+    }
+  }
+
+  // ---- Server-paginated mode ------------------------------------------------
+  const { data: rpcRows, error: rpcError } = await supabase.rpc("search_quizzes", {
+    p_search: q,
+    p_page: pageParams.page,
+    p_page_size: pageParams.pageSize,
   });
+  if (!rpcError && Array.isArray(rpcRows)) {
+    const { rows, total } = stripTotalCount(rpcRows as Record<string, unknown>[]);
+    return Response.json({ rows, total, ...pageParams });
+  }
+  if (rpcError && !isMissingRpcError(rpcError.message)) {
+    return Response.json({ error: rpcError.message }, { status: 500 });
+  }
+
+  // Fallback: RPC not deployed yet — legacy list + in-memory filter + slice.
+  try {
+    const all = await listAllQuizzes();
+    const needle = q?.toLowerCase() ?? null;
+    const filtered = needle
+      ? all.filter((z) => z.quiz_name.toLowerCase().includes(needle))
+      : all;
+    const start = (pageParams.page - 1) * pageParams.pageSize;
+    return Response.json({
+      rows: filtered.slice(start, start + pageParams.pageSize),
+      total: filtered.length,
+      ...pageParams,
+    });
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 500 });
+  }
 }
 
 interface QuizBody {

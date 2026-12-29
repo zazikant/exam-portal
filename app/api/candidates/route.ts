@@ -1,16 +1,93 @@
 import { NextRequest } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { isAdminRequest, unauthorized } from "@/lib/adminAuth";
+import { fetchAll } from "@/lib/fetchAll";
+import { collectAllRpcPages, isMissingRpcError, parsePageParams, stripTotalCount } from "@/lib/pagination";
+import type { Candidate } from "@/lib/types";
 
-/** GET /api/candidates — the admin-managed candidate directory. */
+/**
+ * GET /api/candidates — the admin-managed candidate directory.
+ *
+ * No `page` param → legacy shape: all candidates as `{candidates: [...]}`.
+ * With `page` → server-paginated search: `?page&pageSize&q` returns
+ *   `{rows, total, page, pageSize}` via the search_candidates RPC
+ *   (one round-trip: ILIKE filter + LIMIT/OFFSET + count(*) OVER() total).
+ * `export=1` → CSV-export mode: ALL rows matching `q` (looped 1000/page).
+ *
+ * Falls back to fetchAll + in-memory filter when the RPC isn't deployed.
+ */
 export async function GET(req: NextRequest) {
   if (!isAdminRequest(req)) return unauthorized();
-  const { data, error } = await supabase
-    .from("candidates")
-    .select("*")
-    .order("created_at", { ascending: false });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
-  return Response.json({ candidates: data ?? [] });
+  const sp = new URL(req.url).searchParams;
+  const q = (sp.get("q") ?? "").trim() || null;
+  const pageParams = parsePageParams(req);
+
+  // ---- CSV export mode: every row matching the search ----------------------
+  if (sp.get("export") === "1") {
+    const collected = await collectAllRpcPages("search_candidates", { p_search: q });
+    if (collected.rpcAvailable) {
+      return Response.json({ rows: collected.rows, total: collected.total, exported: true });
+    }
+    if (collected.error) return Response.json({ error: collected.error }, { status: 500 });
+    // Fallback: fetch-all + in-memory filter (mirrors search_candidates).
+    const all = await fetchAll<Candidate>(
+      "candidates",
+      [{ column: "created_at", ascending: false, nullsFirst: false }, { column: "id" }]
+    );
+    const needle = q?.toLowerCase() ?? null;
+    const filtered = needle
+      ? all.filter((r) =>
+          [r.name, r.email, r.phone ?? ""].join(" ").toLowerCase().includes(needle)
+        )
+      : all;
+    return Response.json({ rows: filtered, total: filtered.length, exported: true });
+  }
+
+  // ---- Legacy mode: bare array of everything -------------------------------
+  if (!pageParams) {
+    const { data, error } = await supabase
+      .from("candidates")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (error) return Response.json({ error: error.message }, { status: 500 });
+    return Response.json({ candidates: data ?? [] });
+  }
+
+  // ---- Server-paginated mode ------------------------------------------------
+  const { data: rpcRows, error: rpcError } = await supabase.rpc("search_candidates", {
+    p_search: q,
+    p_page: pageParams.page,
+    p_page_size: pageParams.pageSize,
+  });
+  if (!rpcError && Array.isArray(rpcRows)) {
+    const { rows, total } = stripTotalCount(rpcRows as Record<string, unknown>[]);
+    return Response.json({ rows, total, ...pageParams });
+  }
+  if (rpcError && !isMissingRpcError(rpcError.message)) {
+    return Response.json({ error: rpcError.message }, { status: 500 });
+  }
+
+  // Fallback: RPC not deployed yet — fetch-all + in-memory filter + slice.
+  try {
+    const all = await fetchAll<Candidate>(
+      "candidates",
+      [{ column: "created_at", ascending: false, nullsFirst: false }, { column: "id" }]
+    );
+    const needle = q?.toLowerCase() ?? null;
+    const filtered = needle
+      ? all.filter((r) =>
+          [r.name, r.email, r.phone ?? ""].join(" ").toLowerCase().includes(needle)
+        )
+      : all;
+    const start = (pageParams.page - 1) * pageParams.pageSize;
+    return Response.json({
+      rows: filtered.slice(start, start + pageParams.pageSize),
+      total: filtered.length,
+      ...pageParams,
+    });
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 500 });
+  }
 }
 
 interface CandidateBody {
