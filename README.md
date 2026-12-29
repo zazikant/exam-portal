@@ -123,6 +123,17 @@ candidate resumes from that point at any time, with the time they had
 left. The exam is never auto-completed by away time; only a genuine
 timeout while the page is open auto-submits.
 
+**Filters (Candidates tab)** — all three tables support structured,
+server-side filters (combined with the free-text search, applied in the
+search RPCs — see [`CANDIDATES_TAB_FILTERS.sql`](CANDIDATES_TAB_FILTERS.sql)):
+
+- **Candidates** — quiz assignment: *All / Not assigned to any quiz /
+  Assigned to a specific quiz*
+- **Quiz Assignments** — quiz + status (*Any / Pending / Completed*)
+- **Candidate Records** — quiz + status (*Any / In progress / Terminated /
+  Passed / Failed*); the summary CSV and the Detailed Report (All) exports
+  respect the active filters
+
 **Retake (bulk too).** Retake eligibility can be toggled per row on the
 Quiz Assignments table, per submitted record in Candidate Records (↻
 Retake, via email + quiz pair), or in bulk: select multiple rows on

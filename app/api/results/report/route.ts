@@ -11,7 +11,7 @@ const MAX_IDS = 1000; // hard cap per report
  *
  * Two modes:
  *   ?ids=<uuid>[,<uuid>…] — specific attempts (per-row / selected downloads)
- *   ?q=&email=            — EVERY attempt matching the current Candidate
+ *   ?q=&email=&quiz=&status= — EVERY attempt matching the current Candidate
  *                           Records filters (looped 1000/page via
  *                           search_attempts, like the CSV export)
  *
@@ -26,6 +26,8 @@ export async function GET(req: NextRequest) {
   const idsParam = sp.get("ids");
   const q = (sp.get("q") ?? "").trim() || null;
   const email = sp.get("email")?.trim().toLowerCase() || null;
+  const quizFilter = (sp.get("quiz") ?? "").trim() || null;
+  const statusFilter = (sp.get("status") ?? "").trim().toLowerCase() || null;
 
   let attemptIds: string[];
 
@@ -42,6 +44,8 @@ export async function GET(req: NextRequest) {
     const collected = await collectAllRpcPages("search_attempts", {
       p_search: q,
       p_email: email,
+      p_quiz_id: quizFilter,
+      p_status: statusFilter,
     });
     if (!collected.rpcAvailable)
       return Response.json(

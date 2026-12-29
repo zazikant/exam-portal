@@ -4,7 +4,7 @@ import { useEffect, useState, useTransition } from "react";
 import Pagination from "./Pagination";
 import { useDebounce } from "@/hooks/useDebounce";
 import { downloadCsv } from "@/lib/csv";
-import { Attempt, OPTION_LETTERS } from "@/lib/types";
+import { Attempt, OPTION_LETTERS, Quiz } from "@/lib/types";
 
 const PAGE_SIZE = 25;
 
@@ -29,6 +29,9 @@ export default function ResultsTable({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [quizFilter, setQuizFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState(""); // "" | in_progress | terminated | passed | failed
+  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [exporting, setExporting] = useState(false);
   // Multi-select for bulk delete (ids accumulate across pages).
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -140,6 +143,23 @@ export default function ResultsTable({
 
   const debouncedSearch = useDebounce(search, 300);
 
+  // Full quiz list for the filter dropdown (small table, legacy endpoint).
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/quizzes")
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((json) => {
+        if (!cancelled && Array.isArray(json.quizzes)) setQuizzes(json.quizzes);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshToken]);
+
   // Server-paged fetch — keyed on [page, debouncedSearch, refreshToken].
   useEffect(() => {
     let cancelled = false;
@@ -154,6 +174,8 @@ export default function ResultsTable({
     params.set("page", String(page));
     params.set("pageSize", String(PAGE_SIZE));
     if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
+    if (quizFilter) params.set("quiz", quizFilter);
+    if (statusFilter) params.set("status", statusFilter);
 
     fetch(`/api/results?${params.toString()}`)
       .then(async (res) => {
@@ -182,7 +204,7 @@ export default function ResultsTable({
     return () => {
       cancelled = true;
     };
-  }, [page, debouncedSearch, refreshToken, startTransition]);
+  }, [page, debouncedSearch, quizFilter, statusFilter, refreshToken, startTransition]);
 
   async function handleDelete(row: Attempt) {
     if (!confirm(`Delete the record for "${row.candidate_name}" (${row.quiz_name})?`)) return;
@@ -219,11 +241,18 @@ export default function ResultsTable({
   }
 
   /** Fetch every row matching a filter set (looped server-side via export=1). */
-  async function fetchAllRows(params: { q?: string; email?: string }): Promise<Attempt[]> {
+  async function fetchAllRows(params: {
+    q?: string;
+    email?: string;
+    quiz?: string;
+    status?: string;
+  }): Promise<Attempt[]> {
     const sp = new URLSearchParams();
     sp.set("export", "1");
     if (params.q) sp.set("q", params.q);
     if (params.email) sp.set("email", params.email);
+    if (params.quiz) sp.set("quiz", params.quiz);
+    if (params.status) sp.set("status", params.status);
     const res = await fetch(`/api/results?${sp.toString()}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
@@ -260,7 +289,11 @@ export default function ResultsTable({
   async function exportCsv() {
     setExporting(true);
     try {
-      const allRows = await fetchAllRows({ q: debouncedSearch.trim() || undefined });
+      const allRows = await fetchAllRows({
+        q: debouncedSearch.trim() || undefined,
+        quiz: quizFilter || undefined,
+        status: statusFilter || undefined,
+      });
       if (allRows.length === 0) return;
       downloadCsv("candidates.csv", [CSV_HEADER, ...allRows.map(attemptToCsvRow)]);
     } catch (err) {
@@ -406,7 +439,12 @@ export default function ResultsTable({
     try {
       const sp = new URLSearchParams();
       if (ids) sp.set("ids", ids.join(","));
-      else if (query) sp.set("q", query);
+      else {
+        // "(All)" mode: every attempt matching the current search + filters.
+        if (query) sp.set("q", query);
+        if (quizFilter) sp.set("quiz", quizFilter);
+        if (statusFilter) sp.set("status", statusFilter);
+      }
       const res = await fetch(`/api/results/report?${sp.toString()}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
@@ -430,6 +468,35 @@ export default function ResultsTable({
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
+        <select
+          className="rounded border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-black outline-none focus:border-blue-500"
+          value={quizFilter}
+          onChange={(e) => {
+            setQuizFilter(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="">All quizzes</option>
+          {quizzes.map((z) => (
+            <option key={z.id} value={z.id}>
+              {z.quiz_name}
+            </option>
+          ))}
+        </select>
+        <select
+          className="rounded border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-black outline-none focus:border-blue-500"
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="">Any status</option>
+          <option value="in_progress">In progress</option>
+          <option value="terminated">Terminated</option>
+          <option value="passed">Passed</option>
+          <option value="failed">Failed</option>
+        </select>
         <input
           className="w-64 rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-black outline-none focus:border-blue-500"
           placeholder="Search candidates…"
@@ -541,8 +608,8 @@ export default function ResultsTable({
             {!loading && rows.length === 0 && (
               <tr>
                 <td colSpan={9} className="px-3 py-8 text-center text-sm text-gray-400">
-                  {query
-                    ? "No records match your search."
+                  {query || quizFilter || statusFilter
+                    ? "No records match your filters."
                     : "No candidate records yet. Records appear here after a candidate completes an exam."}
                 </td>
               </tr>

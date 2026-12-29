@@ -31,6 +31,8 @@ export default function AssignmentsTable({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [quizFilter, setQuizFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState(""); // "" | pending | completed
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [showModal, setShowModal] = useState(false);
   // Multi-select for bulk unassign (ids accumulate across pages).
@@ -79,6 +81,8 @@ export default function AssignmentsTable({
     params.set("page", String(page));
     params.set("pageSize", String(PAGE_SIZE));
     if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
+    if (quizFilter) params.set("quiz", quizFilter);
+    if (statusFilter) params.set("status", statusFilter);
 
     fetch(`/api/assignments?${params.toString()}`)
       .then(async (res) => {
@@ -108,7 +112,7 @@ export default function AssignmentsTable({
     return () => {
       cancelled = true;
     };
-  }, [page, debouncedSearch, refreshToken, startTransition]);
+  }, [page, debouncedSearch, quizFilter, statusFilter, refreshToken, startTransition]);
 
   async function handleDelete(row: Assignment) {
     if (!confirm(`Unassign "${row.quiz_name}" from ${row.email}?`)) return;
@@ -187,6 +191,33 @@ export default function AssignmentsTable({
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
+        <select
+          className="rounded border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-black outline-none focus:border-blue-500"
+          value={quizFilter}
+          onChange={(e) => {
+            setQuizFilter(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="">All quizzes</option>
+          {quizzes.map((z) => (
+            <option key={z.id} value={z.id}>
+              {z.quiz_name}
+            </option>
+          ))}
+        </select>
+        <select
+          className="rounded border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-black outline-none focus:border-blue-500"
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="">Any status</option>
+          <option value="pending">Pending</option>
+          <option value="completed">Completed</option>
+        </select>
         <input
           className="w-64 rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-black outline-none focus:border-blue-500"
           placeholder="Search by email or quiz…"
@@ -280,7 +311,7 @@ export default function AssignmentsTable({
             {!loading && rows.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-3 py-6 text-center text-sm text-gray-400">
-                  No assignments{query ? " match your search" : " yet"}. Click{" "}
+                  No assignments{query || quizFilter || statusFilter ? " match your filters" : " yet"}. Click{" "}
                   &ldquo;Assign Quiz&rdquo; (or use the candidates list above) to give a
                   candidate their exam.
                 </td>

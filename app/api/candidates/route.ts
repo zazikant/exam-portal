@@ -20,26 +20,25 @@ export async function GET(req: NextRequest) {
   if (!isAdminRequest(req)) return unauthorized();
   const sp = new URL(req.url).searchParams;
   const q = (sp.get("q") ?? "").trim() || null;
+  const quizFilter = (sp.get("quiz") ?? "").trim() || null;
+  const unassigned = sp.get("unassigned") === "1";
   const pageParams = parsePageParams(req);
+  // Filter args shared by the paginated + export paths.
+  const filterArgs = { p_quiz_id: quizFilter, p_unassigned: unassigned || null };
 
-  // ---- CSV export mode: every row matching the search ----------------------
+  // ---- CSV export mode: every row matching the search + filters -----------
   if (sp.get("export") === "1") {
-    const collected = await collectAllRpcPages("search_candidates", { p_search: q });
+    const collected = await collectAllRpcPages("search_candidates", {
+      p_search: q,
+      ...filterArgs,
+    });
     if (collected.rpcAvailable) {
       return Response.json({ rows: collected.rows, total: collected.total, exported: true });
     }
     if (collected.error) return Response.json({ error: collected.error }, { status: 500 });
     // Fallback: fetch-all + in-memory filter (mirrors search_candidates).
-    const all = await fetchAll<Candidate>(
-      "candidates",
-      [{ column: "created_at", ascending: false, nullsFirst: false }, { column: "id" }]
-    );
-    const needle = q?.toLowerCase() ?? null;
-    const filtered = needle
-      ? all.filter((r) =>
-          [r.name, r.email, r.phone ?? ""].join(" ").toLowerCase().includes(needle)
-        )
-      : all;
+    const { all, filtered } = await filterCandidatesFallback(q, quizFilter, unassigned);
+    void all;
     return Response.json({ rows: filtered, total: filtered.length, exported: true });
   }
 
@@ -56,6 +55,7 @@ export async function GET(req: NextRequest) {
   // ---- Server-paginated mode ------------------------------------------------
   const { data: rpcRows, error: rpcError } = await supabase.rpc("search_candidates", {
     p_search: q,
+    ...filterArgs,
     p_page: pageParams.page,
     p_page_size: pageParams.pageSize,
   });
@@ -69,16 +69,7 @@ export async function GET(req: NextRequest) {
 
   // Fallback: RPC not deployed yet — fetch-all + in-memory filter + slice.
   try {
-    const all = await fetchAll<Candidate>(
-      "candidates",
-      [{ column: "created_at", ascending: false, nullsFirst: false }, { column: "id" }]
-    );
-    const needle = q?.toLowerCase() ?? null;
-    const filtered = needle
-      ? all.filter((r) =>
-          [r.name, r.email, r.phone ?? ""].join(" ").toLowerCase().includes(needle)
-        )
-      : all;
+    const { filtered } = await filterCandidatesFallback(q, quizFilter, unassigned);
     const start = (pageParams.page - 1) * pageParams.pageSize;
     return Response.json({
       rows: filtered.slice(start, start + pageParams.pageSize),
@@ -88,6 +79,32 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 500 });
   }
+}
+
+/** Fallback path: fetch-all + in-memory search + assignment filters. */
+async function filterCandidatesFallback(
+  q: string | null,
+  quizFilter: string | null,
+  unassigned: boolean
+): Promise<{ all: Candidate[]; filtered: Candidate[] }> {
+  const all = await fetchAll<Candidate>(
+    "candidates",
+    [{ column: "created_at", ascending: false, nullsFirst: false }, { column: "id" }]
+  );
+  const { data: links } = await supabase.from("assignments").select("email, quiz_id");
+  const assignedEmails = new Set((links ?? []).map((l) => l.email));
+  const quizEmails =
+    quizFilter != null
+      ? new Set((links ?? []).filter((l) => l.quiz_id === quizFilter).map((l) => l.email))
+      : null;
+  const needle = q?.toLowerCase() ?? null;
+  const filtered = all.filter((r) => {
+    if (quizEmails != null && !quizEmails.has(r.email)) return false;
+    if (unassigned && assignedEmails.has(r.email)) return false;
+    if (!needle) return true;
+    return [r.name, r.email, r.phone ?? ""].join(" ").toLowerCase().includes(needle);
+  });
+  return { all, filtered };
 }
 
 interface CandidateBody {

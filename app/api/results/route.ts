@@ -9,8 +9,9 @@ import { Attempt } from "@/lib/types";
  * GET /api/results — candidate attempt records.
  *
  * No `page` param → legacy shape: all attempts as `{results: [...]}`.
- * With `page` → server-paginated search: `?page&pageSize&q[&email]` returns
- *   `{rows, total, page, pageSize}` via the search_attempts RPC.
+ * With `page` → server-paginated search: `?page&pageSize&q[&email][&quiz][&status]`
+ *   returns `{rows, total, page, pageSize}` via the search_attempts RPC
+ *   (status filter: in_progress | terminated | passed | failed).
  * `export=1` → CSV-export mode: ALL rows matching the filters (the UI's CSV
  *   download loops this 1000 rows at a time so the file matches the total).
  */
@@ -19,20 +20,29 @@ export async function GET(req: NextRequest) {
   const sp = new URL(req.url).searchParams;
   const q = (sp.get("q") ?? "").trim() || null;
   const email = sp.get("email")?.trim().toLowerCase() || null;
+  const quizFilter = (sp.get("quiz") ?? "").trim() || null;
+  const statusFilter = (sp.get("status") ?? "").trim().toLowerCase() || null;
   const pageParams = parsePageParams(req);
+  const filterArgs = { p_quiz_id: quizFilter, p_status: statusFilter };
 
   // ---- CSV export mode ------------------------------------------------------
   if (sp.get("export") === "1") {
     const collected = await collectAllRpcPages("search_attempts", {
       p_search: q,
       p_email: email,
+      ...filterArgs,
     });
     if (collected.rpcAvailable) {
       return Response.json({ rows: collected.rows, total: collected.total, exported: true });
     }
     if (collected.error) return Response.json({ error: collected.error }, { status: 500 });
     try {
-      const filtered = filterAttemptsInMemory(await listAllAttempts(), { q, email });
+      const filtered = filterAttemptsInMemory(await listAllAttempts(), {
+        q,
+        email,
+        quizId: quizFilter,
+        status: statusFilter,
+      });
       return Response.json({ rows: filtered, total: filtered.length, exported: true });
     } catch (e) {
       return Response.json({ error: (e as Error).message }, { status: 500 });
@@ -52,6 +62,7 @@ export async function GET(req: NextRequest) {
   const { data: rpcRows, error: rpcError } = await supabase.rpc("search_attempts", {
     p_search: q,
     p_email: email,
+    ...filterArgs,
     p_page: pageParams.page,
     p_page_size: pageParams.pageSize,
   });
@@ -65,7 +76,12 @@ export async function GET(req: NextRequest) {
 
   // Fallback: RPC not deployed yet — fetch-all + in-memory filter + slice.
   try {
-    const filtered = filterAttemptsInMemory(await listAllAttempts(), { q, email });
+    const filtered = filterAttemptsInMemory(await listAllAttempts(), {
+      q,
+      email,
+      quizId: quizFilter,
+      status: statusFilter,
+    });
     const start = (pageParams.page - 1) * pageParams.pageSize;
     return Response.json({
       rows: filtered.slice(start, start + pageParams.pageSize),
@@ -88,11 +104,22 @@ async function listAllAttempts(): Promise<Attempt[]> {
 /** In-memory filter mirroring the search_attempts RPC semantics. */
 function filterAttemptsInMemory(
   all: Attempt[],
-  filters: { q: string | null; email: string | null }
+  filters: {
+    q: string | null;
+    email: string | null;
+    quizId: string | null;
+    status: string | null; // in_progress | terminated | passed | failed
+  }
 ): Attempt[] {
   const needle = filters.q?.toLowerCase() ?? null;
   return all.filter((r) => {
     if (filters.email && r.email !== filters.email) return false;
+    if (filters.quizId && r.quiz_id !== filters.quizId) return false;
+    const graded = Boolean(r.submitted_at);
+    if (filters.status === "in_progress" && (graded || r.status !== "in_progress")) return false;
+    if (filters.status === "terminated" && (graded || r.status !== "terminated")) return false;
+    if (filters.status === "passed" && (!graded || !r.passed)) return false;
+    if (filters.status === "failed" && (!graded || r.passed)) return false;
     if (!needle) return true;
     return [r.candidate_name, r.email, r.phone ?? "", r.quiz_name]
       .join(" ")

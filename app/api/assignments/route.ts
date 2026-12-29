@@ -62,11 +62,14 @@ async function listAllAssignments(email: string | null): Promise<Assignment[]> {
 /** In-memory filter mirroring the search_assignments RPC semantics. */
 function filterAssignmentsInMemory(
   all: Assignment[],
-  filters: { q: string | null; email: string | null }
+  filters: { q: string | null; email: string | null; quizId: string | null; status: string | null }
 ): Assignment[] {
   const needle = filters.q?.toLowerCase() ?? null;
   return all.filter((r) => {
     if (filters.email && r.email !== filters.email) return false;
+    if (filters.quizId && r.quiz_id !== filters.quizId) return false;
+    if (filters.status === "pending" && r.completed) return false;
+    if (filters.status === "completed" && !r.completed) return false;
     if (!needle) return true;
     return r.email.toLowerCase().includes(needle) || r.quiz_name.toLowerCase().includes(needle);
   });
@@ -77,20 +80,29 @@ export async function GET(req: NextRequest) {
   const sp = new URL(req.url).searchParams;
   const email = sp.get("email")?.trim().toLowerCase() || null;
   const q = (sp.get("q") ?? "").trim() || null;
+  const quizFilter = (sp.get("quiz") ?? "").trim() || null;
+  const statusFilter = (sp.get("status") ?? "").trim().toLowerCase() || null; // pending | completed
   const pageParams = parsePageParams(req);
+  const filterArgs = { p_quiz_id: quizFilter, p_status: statusFilter };
 
   // ---- CSV export mode ------------------------------------------------------
   if (sp.get("export") === "1") {
     const collected = await collectAllRpcPages("search_assignments", {
       p_search: q,
       p_email: email,
+      ...filterArgs,
     });
     if (collected.rpcAvailable) {
       return Response.json({ rows: collected.rows, total: collected.total, exported: true });
     }
     if (collected.error) return Response.json({ error: collected.error }, { status: 500 });
     try {
-      const filtered = filterAssignmentsInMemory(await listAllAssignments(email), { q, email });
+      const filtered = filterAssignmentsInMemory(await listAllAssignments(email), {
+        q,
+        email,
+        quizId: quizFilter,
+        status: statusFilter,
+      });
       return Response.json({ rows: filtered, total: filtered.length, exported: true });
     } catch (e) {
       return Response.json({ error: (e as Error).message }, { status: 500 });
@@ -110,6 +122,7 @@ export async function GET(req: NextRequest) {
   const { data: rpcRows, error: rpcError } = await supabase.rpc("search_assignments", {
     p_search: q,
     p_email: email,
+    ...filterArgs,
     p_page: pageParams.page,
     p_page_size: pageParams.pageSize,
   });
@@ -131,7 +144,12 @@ export async function GET(req: NextRequest) {
 
   // Fallback: RPC not deployed yet — legacy list + in-memory filter + slice.
   try {
-    const filtered = filterAssignmentsInMemory(await listAllAssignments(email), { q, email });
+    const filtered = filterAssignmentsInMemory(await listAllAssignments(email), {
+      q,
+      email,
+      quizId: quizFilter,
+      status: statusFilter,
+    });
     const pending = filtered.filter((r) => !r.completed).length;
     const start = (pageParams.page - 1) * pageParams.pageSize;
     return Response.json({
