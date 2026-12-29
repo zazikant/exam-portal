@@ -30,7 +30,6 @@ export default function CandidatesTable({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [quizFilter, setQuizFilter] = useState(""); // "" | "none" | quiz id
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [modal, setModal] = useState<
     "add" | "upload" | { edit: Candidate } | { assign: Candidate } | null
@@ -82,8 +81,6 @@ export default function CandidatesTable({
     params.set("page", String(page));
     params.set("pageSize", String(PAGE_SIZE));
     if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
-    if (quizFilter === "none") params.set("unassigned", "1");
-    else if (quizFilter) params.set("quiz", quizFilter);
 
     fetch(`/api/candidates?${params.toString()}`)
       .then(async (res) => {
@@ -113,7 +110,7 @@ export default function CandidatesTable({
     return () => {
       cancelled = true;
     };
-  }, [page, debouncedSearch, quizFilter, refreshToken, startTransition]);
+  }, [page, debouncedSearch, refreshToken, startTransition]);
 
   async function handleDelete(c: Candidate) {
     if (
@@ -163,22 +160,6 @@ export default function CandidatesTable({
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <select
-          className="rounded border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-black outline-none focus:border-blue-500"
-          value={quizFilter}
-          onChange={(e) => {
-            setQuizFilter(e.target.value);
-            setPage(1); // new filter → back to the first page
-          }}
-        >
-          <option value="">All candidates</option>
-          <option value="none">Not assigned to any quiz</option>
-          {quizzes.map((z) => (
-            <option key={z.id} value={z.id}>
-              Assigned: {z.quiz_name}
-            </option>
-          ))}
-        </select>
         <input
           className="w-64 rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-black outline-none focus:border-blue-500"
           placeholder="Search candidates…"
@@ -269,8 +250,8 @@ export default function CandidatesTable({
             {!loading && rows.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-3 py-6 text-center text-sm text-gray-400">
-                  {query || quizFilter
-                    ? "No candidates match your filters."
+                  {query
+                    ? "No candidates match your search."
                     : "No candidates yet. Add one manually, or candidates are created automatically the first time they take an exam."}
                 </td>
               </tr>

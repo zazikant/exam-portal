@@ -127,8 +127,9 @@ timeout while the page is open auto-submits.
 server-side filters (combined with the free-text search, applied in the
 search RPCs — see [`CANDIDATES_TAB_FILTERS.sql`](CANDIDATES_TAB_FILTERS.sql)):
 
-- **Candidates** — quiz assignment: *All / Not assigned to any quiz /
-  Assigned to a specific quiz*
+- **Candidates** — search only in the UI (the assignment filter remains
+  available server-side via `?quiz` / `?unassigned=1` on the API, just not
+  exposed as a dropdown)
 - **Quiz Assignments** — quiz + status (*Any / Pending / Completed*)
 - **Candidate Records** — quiz + status (*Any / In progress / Terminated /
   Passed / Failed*); the summary CSV and the Detailed Report (All) exports
