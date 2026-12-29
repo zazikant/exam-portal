@@ -242,16 +242,17 @@ export default function ResultsTable({
     "Submitted At",
   ];
 
-  function attemptToCsvRow(r: Attempt) {
+  function attemptToCsvRow(r: Attempt): (string | number)[] {
+    const graded = Boolean(r.submitted_at) || r.status === "submitted";
     return [
       r.candidate_name,
       r.email,
       r.phone ?? "",
       r.quiz_name,
-      r.marks_obtained,
+      graded ? r.marks_obtained : "—",
       r.total_marks,
       r.passing_marks,
-      r.passed ? "PASSED" : "FAILED",
+      graded ? (r.passed ? "PASSED" : "FAILED") : r.status === "terminated" ? "TERMINATED" : "IN PROGRESS",
       r.submitted_at ?? "",
     ];
   }
@@ -324,6 +325,7 @@ export default function ResultsTable({
     phone: string | null;
     quiz_name: string;
     submitted_at: string | null;
+    status: string | null;
     marks_obtained: number;
     total_marks: number;
     passed: boolean;
@@ -345,15 +347,28 @@ export default function ResultsTable({
     return `${OPTION_LETTERS[option - 1] ?? option}) ${text}`;
   }
 
+  /** Result column: only SUBMITTED attempts are graded — going exams show
+   * IN PROGRESS and terminated ones TERMINATED, never a score or FAILED. */
+  function fmtAttemptState(r: { submitted_at: string | null; status: string | null; passed: boolean }): string {
+    if (r.submitted_at || r.status === "submitted") return r.passed ? "PASSED" : "FAILED";
+    if (r.status === "terminated") return "TERMINATED";
+    return "IN PROGRESS";
+  }
+
   function detailCsvRow(r: DetailRow): (string | number)[] {
+    const graded = Boolean(r.submitted_at) || r.status === "submitted";
     return [
       r.candidate_name,
       r.email,
       r.phone ?? "",
       r.quiz_name,
-      r.submitted_at ? new Date(r.submitted_at).toLocaleString() : "(in progress)",
-      r.passed ? "PASSED" : "FAILED",
-      `${r.marks_obtained} / ${r.total_marks}`,
+      r.submitted_at
+        ? new Date(r.submitted_at).toLocaleString()
+        : r.status === "terminated"
+          ? "(terminated)"
+          : "(in progress)",
+      fmtAttemptState(r),
+      graded ? `${r.marks_obtained} / ${r.total_marks}` : "—",
       r.question_no,
       r.difficulty ?? "",
       r.question_text ?? "(deleted question)",

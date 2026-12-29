@@ -79,7 +79,10 @@ Records tab, each a CSV with one row per question:
   (looped 1000/page like the CSV export)
 
 Columns: candidate, email, phone, quiz, submitted at, result, marks, Q#,
-difficulty, question, their answer, correct answer, outcome, Q marks.
+difficulty, question, their answer, correct answer, outcome, Q marks. The
+Result column is lifecycle-aware: **IN PROGRESS** for going exams,
+**TERMINATED** for terminated ones (marks show "—" — never a misleading
+score or FAILED), and PASSED/FAILED only once submitted.
 
 ## Anti-cheat: copy protection + tab-switch termination + admin resume
 

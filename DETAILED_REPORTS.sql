@@ -7,15 +7,24 @@
 --
 -- get_attempt_details(p_attempt_ids) explodes each attempt into one row per
 -- served question with: their chosen option + text, the correct option +
--- text, is_correct, and the question's marks. Deleted questions left-join
--- as NULLs (the report shows "(deleted question)"). One round-trip for any
--- number of attempts — used by GET /api/results/report for the Candidate
--- Records tab's per-row / selected / all detailed CSV downloads.
+-- text, is_correct, and the question's marks. The attempt status
+-- (in_progress / terminated / submitted) is included so reports show
+-- "IN PROGRESS" / "TERMINATED" instead of a misleading score for exams that
+-- haven't been graded yet. Deleted questions left-join as NULLs (the report
+-- shows "(deleted question)"). One round-trip for any number of attempts —
+-- used by GET /api/results/report for the Candidate Records tab's per-row /
+-- selected / all detailed CSV downloads.
 --
--- Re-running this file is safe (CREATE OR REPLACE, same signature).
+-- NOTE: the function is dropped + recreated below because its return type
+-- changed when `status` was added (Postgres disallows changing OUT params of
+-- an existing function with CREATE OR REPLACE alone).
+--
+-- Re-running this file is safe.
 -- ============================================================================
 
 set search_path = public, extensions;
+
+drop function if exists public.get_attempt_details(uuid[]);
 
 create or replace function public.get_attempt_details(p_attempt_ids uuid[])
 returns table (
@@ -27,6 +36,7 @@ returns table (
   quiz_name text,
   started_at timestamptz,
   submitted_at timestamptz,
+  status text,                 -- in_progress | terminated | submitted
   marks_obtained integer,
   total_marks integer,
   passing_marks integer,
@@ -51,6 +61,7 @@ as $func$
   select
     a.id, a.candidate_name, a.email, a.phone, a.quiz_name,
     a.started_at, a.submitted_at,
+    a.status,
     a.marks_obtained, a.total_marks, a.passing_marks, a.passed,
     qe.ord::integer as question_no,
     qe.qid as question_id,
@@ -80,3 +91,6 @@ as $func$
   where a.id = any(coalesce(p_attempt_ids, '{}'::uuid[]))
   order by a.started_at desc, a.id, qe.ord
 $func$;
+
+grant execute on function public.get_attempt_details(uuid[])
+  to anon, authenticated, service_role;
