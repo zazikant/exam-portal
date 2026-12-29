@@ -135,6 +135,14 @@ search RPCs — see [`CANDIDATES_TAB_FILTERS.sql`](CANDIDATES_TAB_FILTERS.sql)):
   Passed / Failed*); the summary CSV and the Detailed Report (All) exports
   respect the active filters
 
+**Unassigning cleans up dead exams.** Removing an assignment (single,
+bulk, or all-for-email) also deletes the candidate's **open** exams
+(in-progress / terminated) for that quiz — they can't be continued without
+the assignment, so they'd be dead rows in Candidate Records. Submitted
+records are always kept as history. Deleting a candidate does the same for
+all their open exams. `DELETE /api/assignments` reports
+`attempts_removed`.
+
 **Retake (bulk too).** Retake eligibility can be toggled per row on the
 Quiz Assignments table, per submitted record in Candidate Records (↻
 Retake, via email + quiz pair), or in bulk: select multiple rows on

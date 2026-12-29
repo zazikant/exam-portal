@@ -115,7 +115,7 @@ export default function CandidatesTable({
   async function handleDelete(c: Candidate) {
     if (
       !confirm(
-        `Delete candidate "${c.name}" (${c.email})?\n\nTheir quiz assignments are removed too. Their result records are kept.`
+        `Delete candidate "${c.name}" (${c.email})?\n\nTheir quiz assignments are removed, along with any in-progress / terminated exams. Their submitted result records are kept.`
       )
     )
       return;
@@ -134,7 +134,7 @@ export default function CandidatesTable({
     if (
       !confirm(
         `Delete ${ids.length} selected candidate${ids.length === 1 ? "" : "s"}?\n\n` +
-          "Their quiz assignments are removed too. Their result records are kept."
+          "Their quiz assignments are removed, along with any in-progress / terminated exams. Their submitted result records are kept."
       )
     )
       return;

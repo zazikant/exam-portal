@@ -200,6 +200,16 @@ export async function DELETE(req: NextRequest) {
     // reset, so a re-registered same email gets defaults fresh.
     const { error: rErr } = await supabase.from("assignment_revocations").delete().in("email", emails);
     if (rErr) return Response.json({ error: rErr.message }, { status: 500 });
+    // Their OPEN exams (in-progress / terminated) are dead without an
+    // account — remove them; submitted result records are kept.
+    const { data: openRemoved, error: oErr } = await supabase
+      .from("attempts")
+      .delete()
+      .in("email", emails)
+      .is("submitted_at", null)
+      .select("id");
+    if (oErr) return Response.json({ error: oErr.message }, { status: 500 });
+    void openRemoved;
   }
 
   const { error } = await supabase.from("candidates").delete().in("id", foundIds);

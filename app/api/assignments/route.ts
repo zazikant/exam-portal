@@ -333,9 +333,33 @@ async function revokeDefaultPairs(pairs: { email: string; quiz_id: string }[]) {
 }
 
 /**
+ * Delete the candidate's OPEN (non-submitted) attempts for the unassigned
+ * pairs — an unassigned quiz can no longer be continued, so in-progress /
+ * terminated attempts for it would be dead rows in Candidate Records.
+ * Submitted records are kept (history). Returns the number removed.
+ */
+async function deleteOpenAttempts(pairs: { email: string; quiz_id: string }[]): Promise<number> {
+  let removed = 0;
+  for (const p of pairs) {
+    const { data: deleted, error } = await supabase
+      .from("attempts")
+      .delete()
+      .eq("email", p.email)
+      .eq("quiz_id", p.quiz_id)
+      .is("submitted_at", null)
+      .select("id");
+    if (error) throw new Error(error.message);
+    removed += (deleted ?? []).length;
+  }
+  return removed;
+}
+
+/**
  * DELETE — {ids} | {id} | {email, quiz_id} | {email}.
  * Unassigning a Default Quiz records a revocation for that email so the
- * auto-assign doesn't silently bring it back.
+ * auto-assign doesn't silently re-add it. The candidate's OPEN exams
+ * (in-progress / terminated) for the unassigned quiz are deleted too — they
+ * can no longer be continued; submitted records are kept.
  */
 export async function DELETE(req: NextRequest) {
   if (!isAdminRequest(req)) return unauthorized();
@@ -343,7 +367,8 @@ export async function DELETE(req: NextRequest) {
   const email = body.email?.trim().toLowerCase();
 
   if (Array.isArray(body.ids) && body.ids.length > 0) {
-    // Fetch the rows first so we know which (email, quiz) pairs are revoked.
+    // Fetch the rows first so we know which (email, quiz) pairs are revoked
+    // and which open attempts to remove.
     const { data: rows, error: fErr } = await supabase
       .from("assignments")
       .select("email, quiz_id")
@@ -352,11 +377,13 @@ export async function DELETE(req: NextRequest) {
     const { error } = await supabase.from("assignments").delete().in("id", body.ids);
     if (error) return Response.json({ error: error.message }, { status: 500 });
     try {
-      await revokeDefaultPairs((rows ?? []) as { email: string; quiz_id: string }[]);
+      const pairs = (rows ?? []) as { email: string; quiz_id: string }[];
+      await revokeDefaultPairs(pairs);
+      const attemptsRemoved = await deleteOpenAttempts(pairs);
+      return Response.json({ deleted: body.ids.length, attempts_removed: attemptsRemoved });
     } catch (e) {
       return Response.json({ error: (e as Error).message }, { status: 500 });
     }
-    return Response.json({ deleted: body.ids.length });
   }
   if (body.id) {
     const { data: row } = await supabase
@@ -368,12 +395,15 @@ export async function DELETE(req: NextRequest) {
     if (error) return Response.json({ error: error.message }, { status: 500 });
     if (row) {
       try {
-        await revokeDefaultPairs([row as { email: string; quiz_id: string }]);
+        const pair = row as { email: string; quiz_id: string };
+        await revokeDefaultPairs([pair]);
+        const attemptsRemoved = await deleteOpenAttempts([pair]);
+        return Response.json({ deleted: true, attempts_removed: attemptsRemoved });
       } catch (e) {
         return Response.json({ error: (e as Error).message }, { status: 500 });
       }
     }
-    return Response.json({ deleted: true });
+    return Response.json({ deleted: true, attempts_removed: 0 });
   }
   if (email && body.quiz_id) {
     const { error } = await supabase
@@ -383,15 +413,18 @@ export async function DELETE(req: NextRequest) {
       .eq("quiz_id", body.quiz_id);
     if (error) return Response.json({ error: error.message }, { status: 500 });
     try {
-      await revokeDefaultPairs([{ email, quiz_id: body.quiz_id }]);
+      const pair = { email, quiz_id: body.quiz_id };
+      await revokeDefaultPairs([pair]);
+      const attemptsRemoved = await deleteOpenAttempts([pair]);
+      return Response.json({ deleted: true, attempts_removed: attemptsRemoved });
     } catch (e) {
       return Response.json({ error: (e as Error).message }, { status: 500 });
     }
-    return Response.json({ deleted: true });
   }
   if (email) {
     // Unassign everything for the email — revoke the default quizzes that
-    // were actually assigned (so they don't auto-come back).
+    // were actually assigned (so they don't auto-come back) and remove the
+    // candidate's OPEN exams for those quizzes (submitted records are kept).
     const { data: rows, error: fErr } = await supabase
       .from("assignments")
       .select("email, quiz_id")
@@ -400,11 +433,13 @@ export async function DELETE(req: NextRequest) {
     const { error } = await supabase.from("assignments").delete().eq("email", email);
     if (error) return Response.json({ error: error.message }, { status: 500 });
     try {
-      await revokeDefaultPairs((rows ?? []) as { email: string; quiz_id: string }[]);
+      const pairs = (rows ?? []) as { email: string; quiz_id: string }[];
+      await revokeDefaultPairs(pairs);
+      const attemptsRemoved = await deleteOpenAttempts(pairs);
+      return Response.json({ deleted: true, attempts_removed: attemptsRemoved });
     } catch (e) {
       return Response.json({ error: (e as Error).message }, { status: 500 });
     }
-    return Response.json({ deleted: true });
   }
   return Response.json({ error: "ids, id, email, or email + quiz_id is required" }, { status: 400 });
 }

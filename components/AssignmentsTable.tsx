@@ -115,7 +115,14 @@ export default function AssignmentsTable({
   }, [page, debouncedSearch, quizFilter, statusFilter, refreshToken, startTransition]);
 
   async function handleDelete(row: Assignment) {
-    if (!confirm(`Unassign "${row.quiz_name}" from ${row.email}?`)) return;
+    if (
+      !confirm(
+        `Unassign "${row.quiz_name}" from ${row.email}?\n\n` +
+          "Their in-progress / terminated exam for this quiz (if any) is removed too. Submitted results are kept. " +
+          "Default quizzes stay unassigned until re-assigned manually."
+      )
+    )
+      return;
     await fetch("/api/assignments", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
@@ -140,7 +147,8 @@ export default function AssignmentsTable({
     if (
       !confirm(
         `Unassign ${ids.length} selected assignment${ids.length === 1 ? "" : "s"}?\n\n` +
-          "Default quizzes stay unassigned for these emails until re-assigned manually."
+          "Their in-progress / terminated exams for those quizzes (if any) are removed too. Submitted results are kept. " +
+          "Default quizzes stay unassigned until re-assigned manually."
       )
     )
       return;
