@@ -580,46 +580,54 @@ function ExamApp() {
 
       {step === "exam" && questions.length > 0 && (
         <div className="select-none">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2.5 sm:px-4 sm:py-3">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-gray-900">{quizName}</p>
-              <p className="text-xs text-gray-500">
-                Question {current + 1} of {questions.length} · {answeredCount} answered
-              </p>
+          {/* Sticky exam chrome — the timer + progress bar stay visible while
+              a long question or option list scrolls underneath. */}
+          <div className="sticky top-0 z-30 -mx-3 bg-white px-3 pb-2 pt-1 sm:-mx-4 sm:px-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2.5 shadow-sm sm:px-4 sm:py-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-gray-900">{quizName}</p>
+                <p className="text-xs text-gray-500">
+                  Question {current + 1} of {questions.length} · {answeredCount} answered
+                </p>
+              </div>
+              <div
+                className={`rounded px-3 py-1 font-mono text-sm font-bold ${
+                  secondsLeft < 60 ? "bg-red-100 text-red-700" : "bg-gray-100 text-gray-700"
+                }`}
+              >
+                {noGoingBack ? "⏱ " : "⏱ "}
+                {mm}:{ss}
+              </div>
             </div>
-            <div
-              className={`rounded px-3 py-1 font-mono text-sm font-bold ${
-                secondsLeft < 60 ? "bg-red-100 text-red-700" : "bg-gray-100 text-gray-700"
-              }`}
-            >
-              {noGoingBack ? "⏱ " : "⏱ "}
-              {mm}:{ss}
+
+            <p className="mb-1 mt-2 text-center text-[10px] italic text-gray-400 sm:text-[11px]">
+              Copying, pasting and leaving this tab are disabled — leaving the tab terminates the
+              exam.
+            </p>
+
+            {/* progress bar — one question at a time, no clickable palette */}
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-200">
+              <div
+                className="h-full rounded-full bg-blue-600 transition-all"
+                style={{ width: `${((current + 1) / questions.length) * 100}%` }}
+              />
             </div>
           </div>
 
-          <p className="mb-2 text-center text-[10px] italic text-gray-400 sm:text-[11px]">
-            Copying, pasting and leaving this tab are disabled — leaving the tab terminates the
-            exam.
-          </p>
-
-          {/* progress bar — one question at a time, no clickable palette */}
-          <div className="mb-4 h-1.5 w-full overflow-hidden rounded-full bg-gray-200">
-            <div
-              className="h-full rounded-full bg-blue-600 transition-all"
-              style={{ width: `${((current + 1) / questions.length) * 100}%` }}
-            />
-          </div>
-
-          <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
+          <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
             <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-gray-400 sm:text-xs">
               Question {current + 1} · {questions[current].marks} mark
               {questions[current].marks === 1 ? "" : "s"}
               {noGoingBack && ` · ${fmtSecs(questions[current].duration_seconds)} limit`}
             </p>
-            <p className="mb-4 text-base font-medium leading-snug text-gray-900">
+            {/* Long questions: wraps normally; only a monster question taller
+                than 40% of the viewport gets its own inner scroller. */}
+            <p className="mb-4 max-h-[40vh] overflow-y-auto overscroll-contain break-words pr-1 text-base font-medium leading-snug text-gray-900">
               {questions[current].question_text}
             </p>
-            <div className="space-y-2">
+            {/* Options: each wraps; a very long list (8 long options) gets an
+                inner scroller so the question + buttons stay reachable. */}
+            <div className="max-h-[45vh] space-y-2 overflow-y-auto overscroll-contain pr-1">
               {questions[current].options.map((opt, i) => (
                 <label
                   key={i}
@@ -640,7 +648,7 @@ function ExamApp() {
                       void saveProgress(next); // snapshot immediately (answersRef lags a render)
                     }}
                   />
-                  <span className="leading-snug">
+                  <span className="min-w-0 break-words leading-snug">
                     <strong className="mr-1.5">{OPTION_LETTERS[i]}.</strong>
                     {opt}
                   </span>
