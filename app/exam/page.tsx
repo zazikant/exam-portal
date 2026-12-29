@@ -621,13 +621,15 @@ function ExamApp() {
               {noGoingBack && ` · ${fmtSecs(questions[current].duration_seconds)} limit`}
             </p>
             {/* Long questions: wraps normally; only a monster question taller
-                than 40% of the viewport gets its own inner scroller. */}
-            <p className="mb-4 max-h-[40vh] overflow-y-auto overscroll-contain break-words pr-1 text-base font-medium leading-snug text-gray-900">
+                than 40% of the viewport gets its own inner scroller. Scroll
+                chains to the page (no overscroll-contain) so gestures never
+                dead-end. */}
+            <p className="mb-4 max-h-[40vh] overflow-y-auto break-words pr-1 text-base font-medium leading-snug text-gray-900">
               {questions[current].question_text}
             </p>
-            {/* Options: each wraps; a very long list (8 long options) gets an
-                inner scroller so the question + buttons stay reachable. */}
-            <div className="max-h-[45vh] space-y-2 overflow-y-auto overscroll-contain pr-1">
+            {/* Options: never capped — answer choices must stay fully visible;
+                the page scrolls (timer pinned top, buttons pinned bottom). */}
+            <div className="space-y-2">
               {questions[current].options.map((opt, i) => (
                 <label
                   key={i}
@@ -663,7 +665,7 @@ function ExamApp() {
             </p>
           )}
 
-          <div className="sticky bottom-0 mt-4 flex flex-col gap-2 bg-gradient-to-t from-gray-50 via-gray-50 pt-3 pb-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="sticky bottom-0 mt-6 flex flex-col gap-2 bg-gradient-to-t from-gray-50 via-gray-50 pt-5 pb-3 sm:flex-row sm:items-center sm:justify-between">
             {!noGoingBack ? (
               <button
                 onClick={() => setCurrent((c) => Math.max(0, c - 1))}
